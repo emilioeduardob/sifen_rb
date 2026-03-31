@@ -1,0 +1,149 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "date"
+
+RSpec.describe SifenRb::Document::Factura do
+  let(:emisor) do
+    {
+      ruc: "8012345-6",
+      razon_social: "Mi Empresa SA",
+      nombre_fantasia: "MiEmpresa",
+      address: "Av. Mariscal López 1234",
+      phone: "+59521123456",
+      email: "factura@miempresa.com",
+      tipo_contribuyente: 2,
+      tipo_regimen: 8
+    }
+  end
+
+  let(:receptor) do
+    {
+      tipo_operacion: 1,
+      ruc_or_ci: "1234567-8",
+      razon_social: "Cliente SA",
+      address: "Av. España 456",
+      email: "cliente@example.com",
+      pais: "PRY"
+    }
+  end
+
+  let(:factura) do
+    described_class.new(
+      timbrado_number: "12345678",
+      timbrado_start_date: Date.new(2024, 1, 1),
+      establishment: "001",
+      expedition_point: "001",
+      document_number: "0000047",
+      issue_date: Date.new(2024, 1, 15),
+      currency: "PYG",
+      emisor: emisor,
+      receptor: receptor,
+      items: [
+        {
+          description: "Item A",
+          quantity: 2,
+          unit: "UNI",
+          unit_price: 50_000,
+          iva_rate: 10,
+          tax_type: :included
+        }
+      ],
+      condicion_pago: :contado,
+      payment_method: :efectivo,
+      security_code: "123456789"
+    )
+  end
+
+  before do
+    SifenRb.configure do |c|
+      c.csc_key = "ABCDEFGH12345678"
+    end
+  end
+
+  describe "#to_xml" do
+    it "produces parseable XML" do
+      xml = factura.to_xml
+      expect { Nokogiri::XML(xml) { |c| c.noblanks } }.not_to raise_error
+    end
+
+    it "includes tipo de documento 1 in gTimb" do
+      xml = factura.to_xml
+      doc = Nokogiri::XML(xml)
+      expect(doc.at_xpath("//*[local-name()='iTiDE']")&.text&.to_i).to eq(1)
+    end
+
+    it "sets DE Id to CDC" do
+      xml = factura.to_xml
+      doc = Nokogiri::XML(xml)
+      de = doc.at_xpath("//*[local-name()='DE']")
+      cdc = factura.build_cdc(csc_key: SifenRb.configuration.csc_key)
+      expect(de["Id"]).to eq(cdc)
+    end
+  end
+
+  describe "IVA included" do
+    it "computes 10% included IVA as price * 10 / 110" do
+      item = factura.item_objects.first
+      expect(item.iva_amount).to eq((50_000 * 2 * 10) / 110)
+    end
+
+    it "computes 5% included IVA as price * 5 / 105" do
+      f = described_class.new(
+        timbrado_number: "12345678",
+        timbrado_start_date: Date.new(2024, 1, 1),
+        establishment: "001",
+        expedition_point: "001",
+        document_number: "0000048",
+        issue_date: Date.new(2024, 1, 15),
+        emisor: emisor,
+        receptor: receptor,
+        items: [
+          {
+            description: "B",
+            quantity: 1,
+            unit: "UNI",
+            unit_price: 105_000,
+            iva_rate: 5,
+            tax_type: :included
+          }
+        ],
+        condicion_pago: :contado,
+        payment_method: :efectivo,
+        security_code: "987654321"
+      )
+      item = f.item_objects.first
+      expect(item.iva_amount).to eq((105_000 * 5) / 105)
+    end
+  end
+
+  describe "mixed items totals" do
+    it "sums exenta, 5% and 10% bases and IVA in gTotSub" do
+      f = described_class.new(
+        timbrado_number: "12345678",
+        timbrado_start_date: Date.new(2024, 1, 1),
+        establishment: "001",
+        expedition_point: "001",
+        document_number: "0000050",
+        issue_date: Date.new(2024, 1, 15),
+        emisor: emisor,
+        receptor: receptor,
+        items: [
+          { description: "Ex", quantity: 1, unit: "UNI", unit_price: 10_000, iva_rate: 0, tax_type: :included },
+          { description: "V5", quantity: 1, unit: "UNI", unit_price: 105_000, iva_rate: 5, tax_type: :included },
+          { description: "V10", quantity: 1, unit: "UNI", unit_price: 110_000, iva_rate: 10, tax_type: :included }
+        ],
+        condicion_pago: :contado,
+        payment_method: :efectivo,
+        security_code: "456789012"
+      )
+      t = f.totals
+      expect(t.d_sub_exe).to eq(10_000)
+      expect(t.d_sub5).to eq(100_000)
+      expect(t.d_iva5).to eq(5_000)
+      expect(t.d_sub10).to eq(100_000)
+      expect(t.d_iva10).to eq(10_000)
+      expect(t.d_tot_ope).to eq(10_000 + 105_000 + 110_000)
+    end
+  end
+end
