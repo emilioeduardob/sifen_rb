@@ -34,6 +34,10 @@ RSpec.describe SifenRb::Signer do
         address: "Addr",
         phone: "021123456",
         email: "a@b.com",
+        departamento: 1,
+        departamento_descripcion: "CAPITAL",
+        ciudad: 1,
+        ciudad_descripcion: "ASUNCION (DISTRITO)",
         tipo_contribuyente: 2,
         tipo_regimen: 8
       },

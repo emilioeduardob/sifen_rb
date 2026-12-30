@@ -95,10 +95,7 @@ module SifenRb
         xml.dNomFanEmi(e[:nombre_fantasia]) if e[:nombre_fantasia]
         xml.dDirEmi e.fetch(:address)
         xml.dNumCas(e[:numero_casa] || "0")
-        xml.cDepEmi format("%02d", Integer(e.fetch(:departamento, 11)))
-        xml.dDesDepEmi e.fetch(:departamento_descripcion, "CENTRAL")
-        xml.cCiuEmi format("%05d", Integer(e.fetch(:ciudad, 1)))
-        xml.dDesCiuEmi e.fetch(:ciudad_descripcion, "ASUNCION")
+        build_location(xml, e, "Emi")
         xml.dTelEmi e.fetch(:phone).to_s.gsub(/\s+/, "")
         xml.dEmailE e.fetch(:email)
         ae = e[:actividad_economica] || { codigo: "47111", descripcion: "Venta al por menor" }
@@ -160,20 +157,31 @@ module SifenRb
 
       xml.dDirRec address if located
       xml.dNumCasRec(r[:numero_casa] || "0")
-      build_receptor_location(xml, r) if located && !foreign
+      build_location(xml, r, "Rec") if located && !foreign
       xml.dEmailRec r[:email] unless r[:email].to_s.empty?
     end
 
     # Codes and names come from the manual's tables, so there are no defaults.
-    def build_receptor_location(xml, r)
-      xml.cDepRec Integer(r[:departamento].to_s, 10)
-      xml.dDesDepRec r.fetch(:departamento_descripcion)
-      if r[:distrito]
-        xml.cDisRec Integer(r[:distrito].to_s, 10)
-        xml.dDesDisRec r.fetch(:distrito_descripcion)
+    def build_location(xml, party, suffix)
+      xml.public_send("cDep#{suffix}", code(party, :departamento))
+      xml.public_send("dDesDep#{suffix}", value(party, :departamento_descripcion))
+      if party[:distrito]
+        xml.public_send("cDis#{suffix}", code(party, :distrito))
+        xml.public_send("dDesDis#{suffix}", value(party, :distrito_descripcion))
       end
-      xml.cCiuRec Integer(r[:ciudad].to_s, 10)
-      xml.dDesCiuRec r.fetch(:ciudad_descripcion)
+      xml.public_send("cCiu#{suffix}", code(party, :ciudad))
+      xml.public_send("dDesCiu#{suffix}", value(party, :ciudad_descripcion))
+    end
+
+    def code(party, key)
+      Integer(value(party, key).to_s, 10)
+    end
+
+    def value(party, key)
+      found = party[key]
+      raise(XmlBuildError, "#{key} is required") if found.to_s.empty?
+
+      found
     end
 
     def country_name(code)

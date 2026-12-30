@@ -81,7 +81,9 @@ factura = SifenRb::Document::Factura.new(
     phone: "+59521…",
     email: "factura@example.com",
     tipo_contribuyente: 2,
-    tipo_regimen: 8
+    tipo_regimen: 8,
+    departamento: 1, departamento_descripcion: "CAPITAL",   # codes of SET's tables
+    ciudad: 1, ciudad_descripcion: "ASUNCION (DISTRITO)"     # distrito is optional
   },
   receptor: {
     tipo_operacion: 1,

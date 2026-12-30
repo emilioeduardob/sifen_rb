@@ -12,6 +12,10 @@ RSpec.describe SifenRb::Document::Factura do
       address: "Av. Mariscal López 1234",
       phone: "+59521123456",
       email: "factura@miempresa.com",
+      departamento: 1,
+      departamento_descripcion: "CAPITAL",
+      ciudad: 1,
+      ciudad_descripcion: "ASUNCION (DISTRITO)",
       tipo_contribuyente: 2,
       tipo_regimen: 8
     }
@@ -80,6 +84,23 @@ RSpec.describe SifenRb::Document::Factura do
       cdc = factura.build_cdc(csc_key: SifenRb.configuration.csc_key)
       expect(de["Id"]).to eq(cdc)
       expect(doc.at_xpath("//*[local-name()='dCodSeg']").text).to eq(cdc[34, 9])
+    end
+  end
+
+  describe "issuer location" do
+    it "informs it with the district when given" do
+      emisor.merge!(distrito: 1, distrito_descripcion: "ASUNCION (DISTRITO)")
+      node = Nokogiri::XML(factura.to_xml).at_xpath("//*[local-name()='gEmis']")
+
+      expect(node.element_children.map(&:name).grep(/Dep|Dis|Ciu/)).to eq(
+        %w[cDepEmi dDesDepEmi cDisEmi dDesDisEmi cCiuEmi dDesCiuEmi]
+      )
+    end
+
+    it "is required: there is no default city" do
+      emisor.delete(:ciudad)
+
+      expect { factura.to_xml }.to raise_error(SifenRb::XmlBuildError, /ciudad/)
     end
   end
 
