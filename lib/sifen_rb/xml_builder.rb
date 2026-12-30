@@ -19,7 +19,7 @@ module SifenRb
           xml.dVerFor 150
           xml.DE("Id" => cdc) do
             xml.dDVId cdc[-1].to_i
-            xml.dFecFirma fec_firma
+            xml.dFecFirma timestamp(@document.signed_at)
             xml.dSisFact 1
             xml.gOpeDE do
               xml.iTipEmi @document.tipo_emision
@@ -36,7 +36,7 @@ module SifenRb
               xml.dFeIniT format_date(@document.timbrado_start_date)
             end
             xml.gDatGralOpe do
-              xml.dFeEmiDE fec_firma
+              xml.dFeEmiDE timestamp(@document.issued_at)
               xml.gOpeCom do
                 xml.iTipTra @document.tipo_transaccion
                 xml.dDesTipTra tip_tra_desc(@document.tipo_transaccion)
@@ -60,14 +60,8 @@ module SifenRb
 
     private
 
-    def fec_firma
-      t = @document.issue_time || Time.now
-      t = case t
-          when Time then t
-          when Date then Time.new(t.year, t.month, t.day, 12, 0, 0)
-          else Time.now
-          end
-      t.strftime("%Y-%m-%dT%H:%M:%S")
+    def timestamp(time)
+      time.strftime("%Y-%m-%dT%H:%M:%S")
     end
 
     def format_date(d)

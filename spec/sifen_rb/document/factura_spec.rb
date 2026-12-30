@@ -83,6 +83,17 @@ RSpec.describe SifenRb::Document::Factura do
     end
   end
 
+  describe "dates" do
+    it "keeps the emission date of the CDC and signs with the current time" do
+      doc = Nokogiri::XML(factura.to_xml)
+      text = ->(tag) { doc.at_xpath("//*[local-name()='#{tag}']").text }
+
+      expect(text.call("dFeEmiDE")).to start_with("2024-01-15T")
+      expect(factura.build_cdc[25, 8]).to eq("20240115")
+      expect(text.call("dFecFirma")).to start_with(Date.today.strftime("%Y-%m-%d"))
+    end
+  end
+
   describe "IVA included" do
     it "computes 10% included IVA as price * 10 / 110" do
       item = factura.item_objects.first

@@ -69,6 +69,21 @@ module SifenRb
         end
       end
 
+      # Emission date and time (dFeEmiDE). The date is issue_date, the same one in the
+      # CDC; the time of day comes from issue_time.
+      def issued_at
+        @issued_at ||= begin
+          clock = [issue_time, issue_date].find { |t| t.respond_to?(:hour) } || Time.now
+          Time.new(issue_date.year, issue_date.month, issue_date.day, clock.hour, clock.min, clock.sec)
+        end
+      end
+
+      # Signature date and time (dFecFirma): now, in the time zone of issue_time.
+      def signed_at
+        now = Time.now
+        issue_time.respond_to?(:utc_offset) ? now.getlocal(issue_time.utc_offset) : now
+      end
+
       def tipo_documento
         raise(NotImplementedError)
       end
@@ -106,7 +121,7 @@ module SifenRb
           point_number: expedition_point,
           document_number: document_number,
           tipo_contribuyente: emisor.fetch(:tipo_contribuyente),
-          issue_date: issue_date,
+          issue_date: issued_at,
           tipo_emision: tipo_emision,
           security_code: security_code
         ).call

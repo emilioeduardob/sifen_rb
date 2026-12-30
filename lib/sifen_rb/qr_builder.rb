@@ -1,25 +1,47 @@
 # frozen_string_literal: true
 
-require "uri"
+require "digest"
 
 module SifenRb
+  # URL of the KuDE's QR, Manual Técnico v150 section 13.8. The values must be the
+  # ones in the signed XML, and cHashQR proves the issuer: it is the SHA-256 of the
+  # other parameters followed by the secret CSC, which never travels in the URL.
   class QrBuilder
-    EKUATIA_QR_HOST = "https://ekuatia.set.gov.py/consultas/qr"
+    VERSION = 150
+    BASE_URLS = {
+      test: "https://ekuatia.set.gov.py/consultas-test/qr",
+      production: "https://ekuatia.set.gov.py/consultas/qr"
+    }.freeze
 
     class << self
-      def build(cdc:, ruc:, extra: {})
-        uri = URI(EKUATIA_QR_HOST)
-        params = { cdc: cdc, ruc: ruc }.merge(extra)
-        uri.query = URI.encode_www_form(params)
-        uri.to_s
+      # receptor_key is :dRucRec when the buyer has a RUC and :dNumIDRec otherwise.
+      def build(environment:, cdc:, issued_at:, receptor_key:, receptor_id:, total:, total_iva:,
+                items_count:, digest_value:, csc_id:, csc:)
+        data = [
+          ["nVersion", VERSION],
+          ["Id", cdc],
+          ["dFeEmiDE", hex(issued_at)],
+          [receptor_key, presence(receptor_id)],
+          ["dTotGralOpe", presence(total)],
+          ["dTotIVA", presence(total_iva)],
+          ["cItems", items_count],
+          ["DigestValue", hex(digest_value)],
+          ["IdCSC", csc_id.to_s.rjust(4, "0")]
+        ].map { |key, value| "#{key}=#{value}" }.join("&")
+
+        base = BASE_URLS[environment.to_sym] || raise(ConfigurationError, "environment must be :test or :production")
+        "#{base}?#{data}&cHashQR=#{Digest::SHA256.hexdigest(data + csc.to_s)}"
       end
 
-      # dCarQR must be 100–600 chars (DE_v150 tgCamFuFD). Use URL plus padding if needed.
-      def qr_payload_string(cdc:, ruc:, extra: {})
-        url = build(cdc: cdc, ruc: ruc, extra: extra)
-        return url if url.length >= 100
+      private
 
-        url.ljust(100, "X")
+      def hex(text)
+        text.to_s.unpack1("H*")
+      end
+
+      # The manual asks for "0" in the fields that have no value.
+      def presence(value)
+        value.to_s.empty? ? "0" : value
       end
     end
   end

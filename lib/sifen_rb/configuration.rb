@@ -38,6 +38,11 @@ module SifenRb
       raise(ConfigurationError, "private_key_path or private_key_pem is required") if blank?(private_key_path) && blank?(private_key_pem)
     end
 
+    def validate_for_qr!
+      raise(ConfigurationError, "csc (the id of the CSC) is required") if blank?(csc)
+      raise(ConfigurationError, "csc_key is required") if blank?(csc_key)
+    end
+
     def validate_for_cdc!
       raise(ConfigurationError, "ruc is required") if blank?(ruc)
       raise(ConfigurationError, "csc_key is required") if blank?(csc_key)

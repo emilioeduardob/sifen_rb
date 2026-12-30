@@ -109,7 +109,7 @@ xml = factura.to_xml(csc_key: config.csc_key)
 signed = SifenRb::Signer.new(config).sign(xml, cdc: factura.build_cdc(csc_key: config.csc_key))
 response = SifenRb::Client.new(config).submit(factura)
 
-qr_url = SifenRb::QrBuilder.build(cdc: response.cdc, ruc: config.ruc)
+# The QR URL is added to the signed XML (dCarQR); it needs config.csc and config.csc_key.
 ```
 
 ## Test helper (optional)
