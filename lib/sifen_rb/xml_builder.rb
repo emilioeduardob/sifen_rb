@@ -127,11 +127,23 @@ module SifenRb
           xml.dNumCasRec(r[:numero_casa] || "0")
           xml.dEmailRec r[:email] if r[:email]
         else
+          operation_type = Integer(r.fetch(:tipo_operacion, 2))
+          # B2F (4) buyers carry no identity document.
+          identity = if operation_type != 4
+                       SifenRb::Document::Sections::Receptor.identity(
+                         r, operation_type: operation_type, total: @document.totals.d_tot_gral_ope
+                       )
+                     end
           xml.iNatRec 2
-          xml.iTiOpe Integer(r.fetch(:tipo_operacion, 2))
+          xml.iTiOpe operation_type
           xml.cPaisRec r.fetch(:pais, "PRY")
           xml.dDesPaisRe country_name(r.fetch(:pais, "PRY"))
-          xml.dNomRec r.fetch(:razon_social)
+          if identity
+            xml.iTipIDRec identity[:type]
+            xml.dDTipIDRec identity[:description]
+            xml.dNumIDRec identity[:number]
+          end
+          xml.dNomRec identity ? identity[:name] : r.fetch(:razon_social)
           xml.dNumCasRec "0"
           xml.dEmailRec r[:email] if r[:email]
         end

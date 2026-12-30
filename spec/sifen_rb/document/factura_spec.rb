@@ -94,6 +94,45 @@ RSpec.describe SifenRb::Document::Factura do
     end
   end
 
+  describe "buyer without RUC" do
+    def receptor_of(buyer, price: 1000)
+      doc = described_class.new(
+        timbrado_number: "12345678", timbrado_start_date: Date.new(2024, 1, 1),
+        establishment: "001", expedition_point: "001", document_number: "0000049",
+        issue_date: Date.new(2024, 1, 15), emisor: emisor,
+        receptor: { razon_social: "Juan Perez" }.merge(buyer),
+        items: [{ description: "P", quantity: 1, unit: "UNI", unit_price: price, iva_rate: 10, tax_type: :included }]
+      )
+      node = Nokogiri::XML(doc.to_xml).at_xpath("//*[local-name()='gDatRec']")
+      node.element_children.to_h { |child| [child.name, child.text] }
+    end
+
+    it "informs the cédula" do
+      expect(receptor_of({ ruc_or_ci: "1.234.567" })).to include(
+        "iNatRec" => "2", "iTipIDRec" => "1", "dDTipIDRec" => "Cédula paraguaya",
+        "dNumIDRec" => "1234567", "dNomRec" => "Juan Perez"
+      )
+    end
+
+    it "takes a buyer without document as innominate" do
+      expect(receptor_of({ ruc_or_ci: "" })).to include(
+        "iTipIDRec" => "5", "dNumIDRec" => "0", "dNomRec" => "Sin Nombre"
+      )
+    end
+
+    it "uses the document type given" do
+      expect(receptor_of({ ruc_or_ci: "AB123", tipo_documento: 2 })).to include(
+        "iTipIDRec" => "2", "dNumIDRec" => "AB123"
+      )
+    end
+
+    it "asks for a document when it is required or its type is unknown" do
+      expect { receptor_of({ ruc_or_ci: "" }, price: 60_000_000) }.to raise_error(SifenRb::XmlBuildError)
+      expect { receptor_of({ ruc_or_ci: "", tipo_operacion: 1 }) }.to raise_error(SifenRb::XmlBuildError)
+      expect { receptor_of({ ruc_or_ci: "AB123" }) }.to raise_error(SifenRb::XmlBuildError)
+    end
+  end
+
   describe "IVA included" do
     it "computes 10% included IVA as price * 10 / 110" do
       item = factura.item_objects.first

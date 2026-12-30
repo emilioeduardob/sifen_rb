@@ -16,6 +16,16 @@ RSpec.describe SifenRb::CdcGenerator do
     expect(cdc).to eq(manual_cdc)
   end
 
+  it "reads numbers with leading zeros in base 10" do
+    cdc = described_class.new(
+      tipo_documento: 1, ruc: "8012345-6", establishment_number: "010", point_number: "009",
+      document_number: "0000049", tipo_contribuyente: 2, issue_date: Date.new(2024, 1, 1),
+      tipo_emision: 1, security_code: "123456789"
+    ).call
+
+    expect(cdc[11, 13]).to eq("0100090000049")
+  end
+
   it "rejects a CDC with a wrong check digit" do
     expect(described_class.valid_check_digit?(manual_cdc)).to be(true)
     expect(described_class.valid_check_digit?(manual_cdc[0, 43] + "0")).to be(false)

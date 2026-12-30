@@ -90,7 +90,8 @@ module SifenRb
     private
 
     def pad_int(value, width)
-      n = Integer(value)
+      # Base 10: "010" must not be read as octal.
+      n = Integer(value.to_s, 10)
       raise(InvalidCdcError, "value #{value} out of range for width #{width}") if n.negative?
 
       s = n.to_s
