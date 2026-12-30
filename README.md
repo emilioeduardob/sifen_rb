@@ -81,7 +81,9 @@ factura = SifenRb::Document::Factura.new(
     phone: "+59521…",
     email: "factura@example.com",
     tipo_contribuyente: 2,
-    tipo_regimen: 8
+    tipo_regimen: 8,
+    departamento: 1, departamento_descripcion: "CAPITAL",   # codes of SET's tables
+    ciudad: 1, ciudad_descripcion: "ASUNCION (DISTRITO)"     # distrito is optional
   },
   receptor: {
     tipo_operacion: 1,
@@ -109,7 +111,7 @@ xml = factura.to_xml(csc_key: config.csc_key)
 signed = SifenRb::Signer.new(config).sign(xml, cdc: factura.build_cdc(csc_key: config.csc_key))
 response = SifenRb::Client.new(config).submit(factura)
 
-qr_url = SifenRb::QrBuilder.build(cdc: response.cdc, ruc: config.ruc)
+# The QR URL is added to the signed XML (dCarQR); it needs config.csc and config.csc_key.
 ```
 
 ## Test helper (optional)

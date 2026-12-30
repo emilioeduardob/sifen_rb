@@ -16,7 +16,10 @@ module SifenRb
       @configuration.validate_for_signing!
     end
 
-    def sign(unsigned_rde_xml, cdc:, qr_options: {})
+    # The QR is built from the XML itself; cdc and qr_options are still accepted so
+    # callers keep working.
+    def sign(unsigned_rde_xml, cdc: nil, qr_options: {})
+      @configuration.validate_for_qr!
       doc = Nokogiri::XML(unsigned_rde_xml, &:noblanks)
       de = doc.at_xpath("//*[local-name()='DE']")
       raise(SigningError, "DE element not found") unless de
@@ -50,8 +53,7 @@ module SifenRb
       sig_xml = sig_doc.root.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
       sig_xml = sig_xml.sub(%r{\A<\?xml[^>]*>\s*}i, "")
 
-      ruc = qr_options[:ruc] || @configuration.ruc
-      qr = QrBuilder.qr_payload_string(cdc: cdc, ruc: ruc.to_s, extra: qr_options.except(:ruc))
+      qr = qr_url(doc, id, digest_val)
 
       gcam_xml = +"<gCamFuFD xmlns=\"#{XmlBuilder::NS}\"><dCarQR>"
       gcam_xml << escape_xml_text(qr)
@@ -64,6 +66,25 @@ module SifenRb
     end
 
     private
+
+    def qr_url(doc, cdc, digest_val)
+      value = ->(tag) { doc.at_xpath("//*[local-name()='#{tag}']")&.text }
+      ruc = value.call("dRucRec")
+
+      QrBuilder.build(
+        environment: @configuration.environment,
+        cdc: cdc,
+        issued_at: value.call("dFeEmiDE"),
+        receptor_key: ruc ? :dRucRec : :dNumIDRec,
+        receptor_id: ruc || value.call("dNumIDRec"),
+        total: value.call("dTotGralOpe"),
+        total_iva: value.call("dTotIVA"),
+        items_count: doc.xpath("//*[local-name()='gCamItem']").size,
+        digest_value: digest_val,
+        csc_id: @configuration.csc,
+        csc: @configuration.csc_key
+      )
+    end
 
     def escape_xml_text(s)
       s.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;")

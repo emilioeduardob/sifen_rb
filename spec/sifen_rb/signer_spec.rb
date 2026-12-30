@@ -12,6 +12,7 @@ RSpec.describe SifenRb::Signer do
   let(:config) do
     SifenRb::Configuration.new(
       ruc: "8012345-6",
+      csc: "0001",
       csc_key: "ABCDEFGH12345678",
       certificate_pem: cert_pem,
       private_key_pem: key_pem
@@ -33,6 +34,10 @@ RSpec.describe SifenRb::Signer do
         address: "Addr",
         phone: "021123456",
         email: "a@b.com",
+        departamento: 1,
+        departamento_descripcion: "CAPITAL",
+        ciudad: 1,
+        ciudad_descripcion: "ASUNCION (DISTRITO)",
         tipo_contribuyente: 2,
         tipo_regimen: 8
       },
@@ -61,6 +66,18 @@ RSpec.describe SifenRb::Signer do
     doc = Nokogiri::XML(signed)
     expect(doc.at_xpath("//*[local-name()='Signature']")).not_to be_nil
     expect(doc.at_xpath("//*[local-name()='SignatureValue']")&.text.to_s.strip).not_to be_empty
+  end
+
+  it "puts in the QR the values of the signed XML" do
+    unsigned = SifenRb::XmlBuilder.new(factura, csc_key: config.csc_key).unsigned_rde_xml
+    doc = Nokogiri::XML(described_class.new(config).sign(unsigned))
+    text = ->(tag) { doc.at_xpath("//*[local-name()='#{tag}']").text }
+    params = URI.decode_www_form(URI(text.call("dCarQR")).query).to_h
+
+    expect(params).to include("Id" => factura.build_cdc, "dRucRec" => "1234567",
+                              "dTotGralOpe" => "1000", "cItems" => "1", "IdCSC" => "0001")
+    expect([params["dFeEmiDE"]].pack("H*")).to eq(text.call("dFeEmiDE"))
+    expect([params["DigestValue"]].pack("H*")).to eq(text.call("DigestValue"))
   end
 
   it "accepts PEM strings for certificate and key" do

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "date"
-require "securerandom"
 require "time"
 
 module SifenRb
@@ -20,12 +19,12 @@ module SifenRb
           xml.dVerFor 150
           xml.DE("Id" => cdc) do
             xml.dDVId cdc[-1].to_i
-            xml.dFecFirma fec_firma
+            xml.dFecFirma timestamp(@document.signed_at)
             xml.dSisFact 1
             xml.gOpeDE do
               xml.iTipEmi @document.tipo_emision
               xml.dDesTipEmi(@document.tipo_emision == 2 ? "Contingencia" : "Normal")
-              xml.dCodSeg security_code_value
+              xml.dCodSeg @document.security_code
             end
             xml.gTimb do
               xml.iTiDE @document.tipo_documento
@@ -37,7 +36,7 @@ module SifenRb
               xml.dFeIniT format_date(@document.timbrado_start_date)
             end
             xml.gDatGralOpe do
-              xml.dFeEmiDE fec_firma
+              xml.dFeEmiDE timestamp(@document.issued_at)
               xml.gOpeCom do
                 xml.iTipTra @document.tipo_transaccion
                 xml.dDesTipTra tip_tra_desc(@document.tipo_transaccion)
@@ -61,25 +60,8 @@ module SifenRb
 
     private
 
-    def fec_firma
-      t = @document.issue_time || Time.now
-      t = case t
-          when Time then t
-          when Date then Time.new(t.year, t.month, t.day, 12, 0, 0)
-          else Time.now
-          end
-      t.strftime("%Y-%m-%dT%H:%M:%S")
-    end
-
-    def security_code_value
-      if @document.security_code
-        s = @document.security_code.to_s
-        raise(XmlBuildError, "security_code must be 9 digits") unless s.match?(/\A[0-9]{9}\z/) && s.to_i.positive?
-
-        s
-      else
-        format("%09d", SecureRandom.random_number(899_999_999) + 100_000_000)
-      end
+    def timestamp(time)
+      time.strftime("%Y-%m-%dT%H:%M:%S")
     end
 
     def format_date(d)
@@ -113,10 +95,7 @@ module SifenRb
         xml.dNomFanEmi(e[:nombre_fantasia]) if e[:nombre_fantasia]
         xml.dDirEmi e.fetch(:address)
         xml.dNumCas(e[:numero_casa] || "0")
-        xml.cDepEmi format("%02d", Integer(e.fetch(:departamento, 11)))
-        xml.dDesDepEmi e.fetch(:departamento_descripcion, "CENTRAL")
-        xml.cCiuEmi format("%05d", Integer(e.fetch(:ciudad, 1)))
-        xml.dDesCiuEmi e.fetch(:ciudad_descripcion, "ASUNCION")
+        build_location(xml, e, "Emi")
         xml.dTelEmi e.fetch(:phone).to_s.gsub(/\s+/, "")
         xml.dEmailE e.fetch(:email)
         ae = e[:actividad_economica] || { codigo: "47111", descripcion: "Venta al por menor" }
@@ -141,19 +120,68 @@ module SifenRb
           xml.dRucRec body
           xml.dDVRec dvr
           xml.dNomRec r.fetch(:razon_social)
-          xml.dDirRec r[:address] if r[:address]
-          xml.dNumCasRec(r[:numero_casa] || "0")
-          xml.dEmailRec r[:email] if r[:email]
+          build_receptor_contact(xml, r, Integer(r.fetch(:tipo_operacion, 1)))
         else
+          operation_type = Integer(r.fetch(:tipo_operacion, 2))
+          # B2F (4) buyers carry no identity document.
+          identity = if operation_type != 4
+                       SifenRb::Document::Sections::Receptor.identity(
+                         r, operation_type: operation_type, total: @document.totals.d_tot_gral_ope
+                       )
+                     end
           xml.iNatRec 2
-          xml.iTiOpe Integer(r.fetch(:tipo_operacion, 2))
+          xml.iTiOpe operation_type
           xml.cPaisRec r.fetch(:pais, "PRY")
           xml.dDesPaisRe country_name(r.fetch(:pais, "PRY"))
-          xml.dNomRec r.fetch(:razon_social)
-          xml.dNumCasRec "0"
-          xml.dEmailRec r[:email] if r[:email]
+          if identity
+            xml.iTipIDRec identity[:type]
+            xml.dDTipIDRec identity[:description]
+            xml.dNumIDRec identity[:number]
+          end
+          xml.dNomRec identity ? identity[:name] : r.fetch(:razon_social)
+          build_receptor_contact(xml, r, operation_type)
         end
       end
+    end
+
+    # With an address the manual also asks for the department and the city (D213 to
+    # D224), except for B2F. The address is optional, so without them it is left out.
+    def build_receptor_contact(xml, r, operation_type)
+      foreign = operation_type == 4
+      address = r[:address].to_s.strip
+      located = !address.empty? && (foreign || (r[:departamento] && r[:ciudad]))
+
+      if !located && (foreign || @document.tipo_documento == 7)
+        raise(XmlBuildError, "receptor address#{', departamento and ciudad' unless foreign} are required")
+      end
+
+      xml.dDirRec address if located
+      xml.dNumCasRec(r[:numero_casa] || "0")
+      build_location(xml, r, "Rec") if located && !foreign
+      xml.dEmailRec r[:email] unless r[:email].to_s.empty?
+    end
+
+    # Codes and names come from the manual's tables, so there are no defaults.
+    def build_location(xml, party, suffix)
+      xml.public_send("cDep#{suffix}", code(party, :departamento))
+      xml.public_send("dDesDep#{suffix}", value(party, :departamento_descripcion))
+      if party[:distrito]
+        xml.public_send("cDis#{suffix}", code(party, :distrito))
+        xml.public_send("dDesDis#{suffix}", value(party, :distrito_descripcion))
+      end
+      xml.public_send("cCiu#{suffix}", code(party, :ciudad))
+      xml.public_send("dDesCiu#{suffix}", value(party, :ciudad_descripcion))
+    end
+
+    def code(party, key)
+      Integer(value(party, key).to_s, 10)
+    end
+
+    def value(party, key)
+      found = party[key]
+      raise(XmlBuildError, "#{key} is required") if found.to_s.empty?
+
+      found
     end
 
     def country_name(code)

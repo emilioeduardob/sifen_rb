@@ -12,6 +12,10 @@ RSpec.describe SifenRb::Document::Factura do
       address: "Av. Mariscal López 1234",
       phone: "+59521123456",
       email: "factura@miempresa.com",
+      departamento: 1,
+      departamento_descripcion: "CAPITAL",
+      ciudad: 1,
+      ciudad_descripcion: "ASUNCION (DISTRITO)",
       tipo_contribuyente: 2,
       tipo_regimen: 8
     }
@@ -79,6 +83,96 @@ RSpec.describe SifenRb::Document::Factura do
       de = doc.at_xpath("//*[local-name()='DE']")
       cdc = factura.build_cdc(csc_key: SifenRb.configuration.csc_key)
       expect(de["Id"]).to eq(cdc)
+      expect(doc.at_xpath("//*[local-name()='dCodSeg']").text).to eq(cdc[34, 9])
+    end
+  end
+
+  describe "issuer location" do
+    it "informs it with the district when given" do
+      emisor.merge!(distrito: 1, distrito_descripcion: "ASUNCION (DISTRITO)")
+      node = Nokogiri::XML(factura.to_xml).at_xpath("//*[local-name()='gEmis']")
+
+      expect(node.element_children.map(&:name).grep(/Dep|Dis|Ciu/)).to eq(
+        %w[cDepEmi dDesDepEmi cDisEmi dDesDisEmi cCiuEmi dDesCiuEmi]
+      )
+    end
+
+    it "is required: there is no default city" do
+      emisor.delete(:ciudad)
+
+      expect { factura.to_xml }.to raise_error(SifenRb::XmlBuildError, /ciudad/)
+    end
+  end
+
+  describe "dates" do
+    it "keeps the emission date of the CDC and signs with the current time" do
+      doc = Nokogiri::XML(factura.to_xml)
+      text = ->(tag) { doc.at_xpath("//*[local-name()='#{tag}']").text }
+
+      expect(text.call("dFeEmiDE")).to start_with("2024-01-15T")
+      expect(factura.build_cdc[25, 8]).to eq("20240115")
+      expect(text.call("dFecFirma")).to start_with(Date.today.strftime("%Y-%m-%d"))
+    end
+  end
+
+  describe "buyer without RUC" do
+    def receptor_of(buyer, price: 1000)
+      doc = described_class.new(
+        timbrado_number: "12345678", timbrado_start_date: Date.new(2024, 1, 1),
+        establishment: "001", expedition_point: "001", document_number: "0000049",
+        issue_date: Date.new(2024, 1, 15), emisor: emisor,
+        receptor: { razon_social: "Juan Perez" }.merge(buyer),
+        items: [{ description: "P", quantity: 1, unit: "UNI", unit_price: price, iva_rate: 10, tax_type: :included }]
+      )
+      node = Nokogiri::XML(doc.to_xml).at_xpath("//*[local-name()='gDatRec']")
+      node.element_children.to_h { |child| [child.name, child.text] }
+    end
+
+    let(:location) do
+      { address: "Palma 100", departamento: 1, departamento_descripcion: "CAPITAL",
+        ciudad: "1", ciudad_descripcion: "ASUNCION (DISTRITO)" }
+    end
+
+    it "informs the address with its department and city, for any buyer" do
+      [{ ruc_or_ci: "1234567" }, { ruc_or_ci: "1234567-8", tipo_operacion: 1 }].each do |buyer|
+        fields = receptor_of(buyer.merge(location))
+
+        expect(fields.keys).to include("dDirRec", "dNumCasRec", "cDepRec", "dDesDepRec", "cCiuRec", "dDesCiuRec")
+        expect(fields.keys.index("dNumCasRec")).to be < fields.keys.index("cDepRec")
+      end
+    end
+
+    it "leaves the address out without department and city, and empty fields too" do
+      [{ address: "Palma 100" }, location.merge(address: "")].each do |contact|
+        fields = receptor_of({ ruc_or_ci: "1234567-8", email: "" }.merge(contact))
+
+        expect(fields.keys).not_to include("dDirRec", "cDepRec", "cCiuRec", "dEmailRec")
+      end
+    end
+
+    it "informs the cédula" do
+      expect(receptor_of({ ruc_or_ci: "1.234.567" })).to include(
+        "iNatRec" => "2", "iTipIDRec" => "1", "dDTipIDRec" => "Cédula paraguaya",
+        "dNumIDRec" => "1234567", "dNomRec" => "Juan Perez"
+      )
+    end
+
+    it "takes a buyer without document as innominate" do
+      expect(receptor_of({ ruc_or_ci: "" })).to include(
+        "iTipIDRec" => "5", "dNumIDRec" => "0", "dNomRec" => "Sin Nombre"
+      )
+    end
+
+    it "uses the document type given" do
+      expect(receptor_of({ ruc_or_ci: "AB123", tipo_documento: 2 })).to include(
+        "iTipIDRec" => "2", "dNumIDRec" => "AB123"
+      )
+    end
+
+    it "asks for a document when it is required or its type is unknown" do
+      expect { receptor_of({ ruc_or_ci: "" }, price: 60_000_000) }.to raise_error(SifenRb::XmlBuildError)
+      expect { receptor_of({ ruc_or_ci: "", tipo_operacion: 1 }) }.to raise_error(SifenRb::XmlBuildError)
+      expect { receptor_of({ ruc_or_ci: "AB123" }) }.to raise_error(SifenRb::XmlBuildError)
     end
   end
 

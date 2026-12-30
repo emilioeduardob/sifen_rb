@@ -11,6 +11,10 @@ RSpec.describe SifenRb::Document::NotaCredito do
       address: "A",
       phone: "021",
       email: "a@b.com",
+      departamento: 1,
+      departamento_descripcion: "CAPITAL",
+      ciudad: 1,
+      ciudad_descripcion: "ASUNCION (DISTRITO)",
       tipo_contribuyente: 2,
       tipo_regimen: 8
     }
