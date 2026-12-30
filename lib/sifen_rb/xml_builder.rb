@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "date"
-require "securerandom"
 require "time"
 
 module SifenRb
@@ -25,7 +24,7 @@ module SifenRb
             xml.gOpeDE do
               xml.iTipEmi @document.tipo_emision
               xml.dDesTipEmi(@document.tipo_emision == 2 ? "Contingencia" : "Normal")
-              xml.dCodSeg security_code_value
+              xml.dCodSeg @document.security_code
             end
             xml.gTimb do
               xml.iTiDE @document.tipo_documento
@@ -69,17 +68,6 @@ module SifenRb
           else Time.now
           end
       t.strftime("%Y-%m-%dT%H:%M:%S")
-    end
-
-    def security_code_value
-      if @document.security_code
-        s = @document.security_code.to_s
-        raise(XmlBuildError, "security_code must be 9 digits") unless s.match?(/\A[0-9]{9}\z/) && s.to_i.positive?
-
-        s
-      else
-        format("%09d", SecureRandom.random_number(899_999_999) + 100_000_000)
-      end
     end
 
     def format_date(d)

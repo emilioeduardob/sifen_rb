@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "securerandom"
+
 module SifenRb
   module Document
     class Base
@@ -18,7 +20,6 @@ module SifenRb
                   :due_date,
                   :tipo_emision,
                   :tipo_transaccion,
-                  :security_code,
                   :issue_time
 
       def initialize(
@@ -59,6 +60,15 @@ module SifenRb
         @issue_time = issue_time
       end
 
+      # dCodSeg: random, unrelated to the document or the issuer, and the same one in
+      # the CDC and in the XML, so it is generated once per document.
+      def security_code
+        @security_code ||= loop do
+          code = format("%09d", SecureRandom.random_number(1..999_999_999))
+          break code unless code.to_i == document_number.to_i
+        end
+      end
+
       def tipo_documento
         raise(NotImplementedError)
       end
@@ -87,7 +97,8 @@ module SifenRb
         @totals ||= Sections::Totales.from_items(item_objects)
       end
 
-      def build_cdc(csc_key:, ruc: emisor.fetch(:ruc))
+      # csc_key is no longer part of the CDC; still accepted so callers keep working.
+      def build_cdc(csc_key: nil, ruc: emisor.fetch(:ruc))
         CdcGenerator.new(
           tipo_documento: tipo_documento,
           ruc: ruc,
@@ -97,7 +108,7 @@ module SifenRb
           tipo_contribuyente: emisor.fetch(:tipo_contribuyente),
           issue_date: issue_date,
           tipo_emision: tipo_emision,
-          csc_key: csc_key
+          security_code: security_code
         ).call
       end
 

@@ -79,6 +79,7 @@ RSpec.describe SifenRb::Document::Factura do
       de = doc.at_xpath("//*[local-name()='DE']")
       cdc = factura.build_cdc(csc_key: SifenRb.configuration.csc_key)
       expect(de["Id"]).to eq(cdc)
+      expect(doc.at_xpath("//*[local-name()='dCodSeg']").text).to eq(cdc[34, 9])
     end
   end
 

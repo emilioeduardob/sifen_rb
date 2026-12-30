@@ -3,12 +3,14 @@
 require "date"
 
 module SifenRb
-  # Builds the 44-character CDC (Código de Control del Documento Electrónico)
-  # per SET layout: positions 1–43 numeric payload + position 44 verification digit (modulo 11).
+  # Builds the 44-character CDC (Código de Control del Documento Electrónico),
+  # Manual Técnico v150 section 10:
+  #   type(2) ruc(8) dv(1) establishment(3) point(3) number(7) taxpayer(1)
+  #   date(8) emission(1) security code(9) check digit(1)
   #
-  # RUC base uses 7 digits (XSD tCDC); pad with leading zeros. DV may be 0–9 or A–D (SET).
+  # The check digit is SET's modulo 11, the same one used for RUC.
   class CdcGenerator
-    WEIGHTS = [2, 3, 4, 5, 6, 7, 8, 9].freeze
+    MAX_WEIGHT = 11
 
     class << self
       def call(**kwargs)
@@ -28,31 +30,15 @@ module SifenRb
       def verification_digit_for(digits_43)
         raise(InvalidCdcError, "expected 43 digits, got #{digits_43.bytesize}") unless digits_43.length == 43
 
-        sum = 0
-        digits_43.each_char.with_index do |ch, i|
-          d = digit_value(ch)
-          sum += d * WEIGHTS[i % 8]
+        unless digits_43.match?(/\A[0-9A-D]{43}\z/i)
+          raise(InvalidCdcError, "invalid CDC characters: #{digits_43.inspect}")
         end
-        r = sum % 11
-        v = 11 - r
-        return 0 if v == 11
-        return 1 if v == 10
 
-        v
-      end
-
-      private
-
-      def digit_value(ch)
-        case ch
-        when "0".."9" then ch.to_i
-        when "A", "a" then 10
-        when "B", "b" then 11
-        when "C", "c" then 12
-        when "D", "d" then 13
-        else
-          raise(InvalidCdcError, "invalid CDC character: #{ch.inspect}")
-        end
+        # Letters count as their ASCII code; weights 2..11 repeat from the right.
+        digits = digits_43.upcase.gsub(/[A-D]/) { |letter| letter.ord.to_s }
+        sum = digits.reverse.each_char.with_index.sum { |d, i| d.to_i * (2 + (i % (MAX_WEIGHT - 1))) }
+        remainder = sum % 11
+        remainder > 1 ? 11 - remainder : 0
       end
     end
 
@@ -65,7 +51,7 @@ module SifenRb
       tipo_contribuyente:,
       issue_date:,
       tipo_emision:,
-      csc_key:,
+      security_code:,
       ruc_dv: nil
     )
       @tipo_documento = tipo_documento
@@ -76,7 +62,7 @@ module SifenRb
       @tipo_contribuyente = tipo_contribuyente
       @issue_date = issue_date
       @tipo_emision = tipo_emision
-      @csc_key = csc_key
+      @security_code = security_code
       @ruc_dv = ruc_dv
     end
 
@@ -91,10 +77,10 @@ module SifenRb
       doc = pad_int(@document_number, 7)
       tcontrib = pad_int(@tipo_contribuyente, 1)
       fecha = format_date(@issue_date)
-      temi = pad_int(@tipo_emision, 2)
-      csc8 = csc_last_eight(@csc_key)
+      temi = pad_int(@tipo_emision, 1)
+      security = security_digits
 
-      body = +"#{tipo}#{ruc_body8}#{dv_char}#{est}#{pnt}#{doc}#{tcontrib}#{fecha}#{temi}#{csc8}"
+      body = +"#{tipo}#{ruc_body8}#{dv_char}#{est}#{pnt}#{doc}#{tcontrib}#{fecha}#{temi}#{security}"
       raise(InvalidCdcError, "internal CDC body length must be 43, got #{body.length}") unless body.length == 43
 
       dv = self.class.verification_digit_for(body)
@@ -123,14 +109,11 @@ module SifenRb
       d.strftime("%Y%m%d")
     end
 
-    def csc_last_eight(key)
-      s = key.to_s
-      raise(InvalidCdcError, "csc_key must be non-empty") if s.empty?
+    def security_digits
+      code = @security_code.to_s
+      raise(InvalidCdcError, "security_code must be 9 digits") unless code.match?(/\A[0-9]{9}\z/) && code.to_i.positive?
 
-      tail = s[-8, 8] || s
-      raise(InvalidCdcError, "csc_key last 8 chars must be digits") unless tail.match?(/\A[0-9]{8}\z/)
-
-      tail
+      code
     end
 
     # @return [Array<String>] [ruc_body_8, dv_char] — SET layout: 8-digit RUC base + 1 DV (positions 3–11)
