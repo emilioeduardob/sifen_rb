@@ -17,6 +17,7 @@ Gem::Specification.new do |spec|
   spec.files         = Dir.chdir(__dir__) { Dir["lib/**/*.{rb,xsd,md}"] + [ "README.md" ] }
   spec.require_paths = [ "lib" ]
 
+  spec.add_dependency "base64", ">= 0.1"
   spec.add_dependency "bigdecimal", ">= 3.0"
   spec.add_dependency "nokogiri", ">= 1.15"
   spec.add_dependency "rubyzip", ">= 2.3"
