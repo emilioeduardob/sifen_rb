@@ -13,7 +13,7 @@ guaraníes, incluida la factura de exportación. Nota de débito, remisión y au
 gem "sifen_rb", github: "emilioeduardob/sifen_rb", ref: "<commit>"
 ```
 
-Requiere Ruby 3.2 o superior. Para el KuDE en PDF agregá además `prawn` y `rqrcode`.
+Requiere Ruby 3.2 o superior.
 
 ## Uso
 
@@ -70,8 +70,10 @@ La gema no guarda nada ni corre procesos. Cada proyecto necesita:
 - **Cancelación e inutilización:** `Emitter#cancellation` / `#invalidation` (con un
   `SifenRb::Invalidation`), `Client#send_event` y `Transmission.apply_event`.
   Plazo de cancelación: 48 h para facturas y 168 h para el resto.
-- **KuDE:** `Kude::Ticket.new(Kude::Ticket::Data.new(...))`, y `Kude::EscPos` o
-  `Kude::Pdf` (`require "sifen_rb/kude/pdf"`).
+- **KuDE:** la gema arma el ticket de 80 mm: `Kude::Ticket.new(Kude::Ticket::Data.new(...))`, para
+  imprimir con `Kude::EscPos` o como texto. El PDF no está en la gema porque su diseño depende de
+  cada emisor (logo, formato, datos propios): lo genera la aplicación, con sus datos o a partir de
+  `Ticket#entries`.
 
 - **Exportación:** `Export::Checks.client` y `.data` dicen qué falta antes de emitir.
 
