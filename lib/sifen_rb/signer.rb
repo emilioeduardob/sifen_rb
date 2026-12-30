@@ -1,134 +1,120 @@
 # frozen_string_literal: true
 
-require "openssl"
-require "base64"
 require "nokogiri"
+require "base64"
+require "openssl"
 
 module SifenRb
+  # Firma un DE con XMLDSig enveloped (manual técnico v150 §7.6 y NT 16): RSA-SHA256,
+  # Reference al atributo Id del DE (el CDC) con transforms enveloped-signature +
+  # exc-c14n, CanonicalizationMethod c14n inclusivo, y KeyInfo con solo el X509Certificate.
+  #
+  # La <Signature> va como hermana de <DE> dentro de <rDE>, por eso la gema xmldsig no
+  # sirve: su transform enveloped asume la firma dentro del nodo referenciado. Aquí se
+  # implementa directamente, y los specs verifican el resultado con OpenSSL.
+  #
+  # Recibe el XML de <rDE> con <dVerFor> y <DE Id="CDC">, todavía sin <Signature> ni
+  # <gCamFuFD> (el QR necesita el DigestValue de esta firma, así que se agrega después).
+  #
+  # También firma un evento (<gGroupGesEve>): la <Signature> va como hermana de <rEve Id="n">
+  # dentro de <rGesEve>, con la Reference al Id numérico del evento.
   class Signer
-    DS_NS = "http://www.w3.org/2000/09/xmldsig#"
-    EXC_C14N = "http://www.w3.org/2001/10/xml-exc-c14n#"
-    RSA_SHA256 = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
-    SHA256 = "http://www.w3.org/2001/04/xmlenc#sha256"
+    class Error < SifenRb::Error; end
 
-    def initialize(configuration)
-      @configuration = configuration
-      @configuration.validate_for_signing!
+    DSIG = "http://www.w3.org/2000/09/xmldsig#"
+    CANONICALIZATION = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
+    EXC_C14N = "http://www.w3.org/2001/10/xml-exc-c14n#"
+    # Nodo que se firma: el <DE> de un documento o el <rEve> de un evento. La <Signature> va a continuación.
+    DE_PATH = "/xmlns:rDE/xmlns:DE"
+    EVENT_PATH = "/xmlns:gGroupGesEve/xmlns:rGesEve/xmlns:rEve"
+    EVENT_ID_FORMAT = /\A[1-9]\d{0,9}\z/
+    # SIFEN exige el schemaLocation en la raíz del evento pero calcula la firma sin él: se agrega
+    # después de firmar (antes da "0141") y SignatureVerifier lo quita antes de verificar.
+    EVENT_SCHEMA_ATTRIBUTES = {
+      "xmlns:xsi" => "http://www.w3.org/2001/XMLSchema-instance",
+      "xsi:schemaLocation" => "#{XML_NAMESPACE} siRecepEvento_v150.xsd"
+    }.freeze
+    SIGNATURE_METHOD = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+    DIGEST_METHOD = "http://www.w3.org/2001/04/xmlenc#sha256"
+
+    Signed = Struct.new(:xml, :digest_value, keyword_init: true)
+
+    # DigestValue de un nodo firmado (exc-c14n + SHA-256). Lo usan la firma y su verificación.
+    def self.digest(node)
+      Base64.strict_encode64(OpenSSL::Digest::SHA256.digest(node.canonicalize(Nokogiri::XML::XML_C14N_EXCLUSIVE_1_0)))
     end
 
-    # The QR is built from the XML itself; cdc and qr_options are still accepted so
-    # callers keep working.
-    def sign(unsigned_rde_xml, cdc: nil, qr_options: {})
-      @configuration.validate_for_qr!
-      doc = Nokogiri::XML(unsigned_rde_xml, &:noblanks)
-      de = doc.at_xpath("//*[local-name()='DE']")
-      raise(SigningError, "DE element not found") unless de
+    # El <DE> o el <rEve> que se firma, o nil.
+    def self.signable_node(document)
+      ns = { xmlns: XML_NAMESPACE }
+      document.at_xpath(DE_PATH, ns) || document.at_xpath(EVENT_PATH, ns)
+    end
 
-      id = de["Id"]
-      raise(SigningError, "DE/@Id missing") if id.nil? || id.empty?
+    def self.for(credentials)
+      new(private_key: credentials.private_key, certificate: credentials.certificate)
+    end
 
-      key = load_private_key
-      cert = load_certificate
+    def initialize(private_key:, certificate:)
+      @private_key = private_key
+      @certificate = certificate
+    end
 
-      canon_de = de.canonicalize(Nokogiri::XML::XML_C14N_EXCLUSIVE_1_0)
-      digest_val = Base64.strict_encode64(OpenSSL::Digest::SHA256.digest(canon_de))
+    def sign(xml)
+      document = parse(xml)
+      node = self.class.signable_node(document) || raise(Error, "El XML no tiene <rDE><DE> ni <gGroupGesEve><rGesEve><rEve>")
+      reference = node["Id"]
+      validate_reference!(node, reference)
+      raise Error, "El documento ya está firmado" if document.at_xpath("//ds:Signature", ds: DSIG)
 
-      sig_doc = build_signature_template(id, digest_val)
-      si = sig_doc.at_xpath("//ds:SignedInfo", "ds" => DS_NS)
-      si_canon = si.canonicalize(Nokogiri::XML::XML_C14N_EXCLUSIVE_1_0)
-      sig_bin = key.sign(OpenSSL::Digest::SHA256.new, si_canon)
-      sig_value = Base64.strict_encode64(sig_bin)
-      cert_b64 = Base64.strict_encode64(cert.to_der)
+      signature = node.add_next_sibling(signature_skeleton(reference)).first
+      digest_value = self.class.digest(node)
+      signature.at_xpath("ds:SignedInfo/ds:Reference/ds:DigestValue", ds: DSIG).content = digest_value
 
-      sig_root = sig_doc.at_xpath("//ds:Signature", "ds" => DS_NS)
-      Nokogiri::XML::Builder.with(sig_root) do |xml|
-        xml["ds"].SignatureValue sig_value
-        xml["ds"].KeyInfo do
-          xml["ds"].X509Data do
-            xml["ds"].X509Certificate cert_b64
-          end
-        end
-      end
+      signed_info = signature.at_xpath("ds:SignedInfo", ds: DSIG)
+      raw_signature = @private_key.sign(OpenSSL::Digest.new("SHA256"), signed_info.canonicalize(Nokogiri::XML::XML_C14N_1_0))
+      signature.at_xpath("ds:SignatureValue", ds: DSIG).content = Base64.strict_encode64(raw_signature)
 
-      sig_xml = sig_doc.root.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
-      sig_xml = sig_xml.sub(%r{\A<\?xml[^>]*>\s*}i, "")
-
-      qr = qr_url(doc, id, digest_val)
-
-      gcam_xml = +"<gCamFuFD xmlns=\"#{XmlBuilder::NS}\"><dCarQR>"
-      gcam_xml << escape_xml_text(qr)
-      gcam_xml << "</dCarQR></gCamFuFD>"
-
-      idx = unsigned_rde_xml.rindex("</rDE>")
-      raise(SigningError, "cannot locate closing rDE") unless idx
-
-      unsigned_rde_xml[0...idx] + sig_xml + gcam_xml + "</rDE>"
+      xml = Util.to_xml(document)
+      xml = declare_event_schema(xml) if node.name == "rEve"
+      Signed.new(xml: xml, digest_value: digest_value)
     end
 
     private
 
-    def qr_url(doc, cdc, digest_val)
-      value = ->(tag) { doc.at_xpath("//*[local-name()='#{tag}']")&.text }
-      ruc = value.call("dRucRec")
-
-      QrBuilder.build(
-        environment: @configuration.environment,
-        cdc: cdc,
-        issued_at: value.call("dFeEmiDE"),
-        receptor_key: ruc ? :dRucRec : :dNumIDRec,
-        receptor_id: ruc || value.call("dNumIDRec"),
-        total: value.call("dTotGralOpe"),
-        total_iva: value.call("dTotIVA"),
-        items_count: doc.xpath("//*[local-name()='gCamItem']").size,
-        digest_value: digest_val,
-        csc_id: @configuration.csc,
-        csc: @configuration.csc_key
-      )
+    def declare_event_schema(xml)
+      attributes = EVENT_SCHEMA_ATTRIBUTES.map { |name, value| "#{name}=\"#{value}\"" }.join(" ")
+      xml.sub("<gGroupGesEve ", "<gGroupGesEve #{attributes} ")
     end
 
-    def escape_xml_text(s)
-      s.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;")
-    end
-
-    def build_signature_template(id, digest_val)
-      builder = Nokogiri::XML::Builder.new do |xml|
-        xml["ds"].Signature("xmlns:ds" => DS_NS) do
-          xml["ds"].SignedInfo do
-            xml["ds"].CanonicalizationMethod("Algorithm" => EXC_C14N)
-            xml["ds"].SignatureMethod("Algorithm" => RSA_SHA256)
-            xml["ds"].Reference("URI" => "##{id}") do
-              xml["ds"].Transforms do
-                xml["ds"].Transform("Algorithm" => EXC_C14N)
-              end
-              xml["ds"].DigestMethod("Algorithm" => SHA256)
-              xml["ds"].DigestValue digest_val
-            end
-          end
-        end
+    def validate_reference!(node, reference)
+      if node.name == "rEve"
+        raise Error, "El Id del evento no es válido" unless EVENT_ID_FORMAT.match?(reference.to_s)
+      else
+        raise Error, "El CDC (atributo Id del DE) no es válido" unless Cdc.valid?(reference)
       end
-      builder.doc
     end
 
-    def load_private_key
-      pem = read_pem(@configuration.private_key_path, @configuration.private_key_pem)
-      OpenSSL::PKey::RSA.new(pem)
-    rescue OpenSSL::PKey::RSAError => e
-      raise(SigningError, e.message)
+    def parse(xml)
+      Nokogiri::XML(xml, nil, "UTF-8", Nokogiri::XML::ParseOptions::STRICT)
+    rescue Nokogiri::XML::SyntaxError => e
+      raise Error, "El XML no está bien formado: #{e.message}"
     end
 
-    def load_certificate
-      pem = read_pem(@configuration.certificate_path, @configuration.certificate_pem)
-      OpenSSL::X509::Certificate.new(pem)
-    rescue OpenSSL::X509::CertificateError => e
-      raise(SigningError, e.message)
-    end
-
-    def read_pem(path, inline)
-      return inline if inline && !inline.empty?
-
-      raise(SigningError, "certificate/key path or PEM missing") if path.nil? || path.empty?
-
-      File.read(path)
+    def signature_skeleton(reference)
+      <<~XML.delete("\n")
+        <Signature xmlns="#{DSIG}"><SignedInfo>
+        <CanonicalizationMethod Algorithm="#{CANONICALIZATION}"/>
+        <SignatureMethod Algorithm="#{SIGNATURE_METHOD}"/>
+        <Reference URI="##{reference}"><Transforms>
+        <Transform Algorithm="#{DSIG}enveloped-signature"/>
+        <Transform Algorithm="#{EXC_C14N}"/>
+        </Transforms>
+        <DigestMethod Algorithm="#{DIGEST_METHOD}"/>
+        <DigestValue></DigestValue></Reference></SignedInfo>
+        <SignatureValue></SignatureValue>
+        <KeyInfo><X509Data><X509Certificate>#{Base64.strict_encode64(@certificate.to_der)}</X509Certificate></X509Data></KeyInfo>
+        </Signature>
+      XML
     end
   end
 end

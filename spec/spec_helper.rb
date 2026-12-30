@@ -1,16 +1,17 @@
 # frozen_string_literal: true
 
-require "simplecov"
-SimpleCov.start do
-  add_filter "/spec/"
-end
-
-require "webmock/rspec"
-Dir[File.expand_path("support/**/*.rb", __dir__)].sort.each { |f| require f }
+require "bigdecimal"
+require "base64"
+require "openssl"
 require "sifen_rb"
+require "sifen_rb/kude/pdf"
 
-WebMock.disable_net_connect!(allow_localhost: true)
+Dir[File.join(__dir__, "support", "*.rb")].sort.each { |file| require file }
 
 RSpec.configure do |config|
+  config.expect_with(:rspec) { |c| c.syntax = :expect }
+  config.disable_monkey_patching!
+  config.expose_dsl_globally = true
   config.order = :random
+  Kernel.srand config.seed
 end
