@@ -128,10 +128,17 @@ module SifenRb
         raw(columns("Código", "Precio", "Subtotal", "IVA"))
         rule
         lines.lines.each do |line|
-          raw("#{line.description[0, @width - 8].ljust(@width - 8)}#{Amount.format(line.quantity).rjust(8)}")
+          description(line)
           raw(columns(line.code, money(line.unit_price), money(line.net), rate_label(line.vat_rate)))
           raw("  Dto. #{money(line.discount)}") if line.discount.positive?
         end
+      end
+
+      # La descripción se imprime completa; la cantidad va en el primer renglón.
+      def description(line)
+        first, *rest = wrap(line.description, @width - 8)
+        raw("#{first.to_s.ljust(@width - 8)}#{Amount.format(line.quantity).rjust(8)}")
+        rest.each { |row| raw(row) }
       end
 
       def totals
@@ -212,8 +219,9 @@ module SifenRb
         wrap(value).each { |row| @entries << Entry.new(kind: :text, text: row, align: :center, bold: bold) }
       end
 
-      def wrap(value)
-        value.to_s.gsub(/\s+/, " ").strip.scan(/\S.{0,#{@width - 1}}(?=\s|\z)|\S+/).map(&:strip)
+      # Las palabras más largas que el renglón se parten.
+      def wrap(value, width = @width)
+        value.to_s.gsub(/\s+/, " ").strip.scan(/\S.{0,#{width - 1}}(?=\s|\z)|\S{1,#{width}}/).map(&:strip)
       end
 
       def aligned(entry) = entry.align == :center ? entry.text.center(@width).rstrip : entry.text
