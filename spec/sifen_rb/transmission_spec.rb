@@ -30,4 +30,21 @@ RSpec.describe SifenRb::Transmission do
       .to eq("a" => [ :apply, item ], "b" => [ :release, "El lote 9 no informó este documento" ])
     expect(described_class.batch(processing, %w[a], batch_number: "9")["a"].first).to eq(:wait)
   end
+
+  it "traduce la respuesta de un evento" do
+    now = Time.now
+    approved = SifenRb::Client::Result.new(outcome: :approved, protocol: "1")
+    unknown = SifenRb::Client::Result.new(outcome: :retryable, message: "timeout")
+
+    expect(described_class.apply_event(approved, now: now)).to eq(state: "approved", protocol: "1", approved_at: now, last_error: nil)
+    expect(described_class.apply_event(unknown, now: now)).to eq(last_error: "timeout")
+  end
+
+  it "devuelve a la cola un documento de un lote, salvo que ya no haya plazo" do
+    now = Time.now
+    timing = { attempts: 1, emitted_at: nil, now: now }
+
+    expect(described_class.release("sin lote", signed_at: now, **timing)).to include(state: "signed", last_error: "sin lote")
+    expect(described_class.release("sin lote", signed_at: now - 80 * 3600, **timing)).to include(state: "failed")
+  end
 end

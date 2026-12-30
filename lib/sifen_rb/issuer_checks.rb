@@ -2,7 +2,7 @@
 
 module SifenRb
   # Datos del emisor que faltan para poder emitir, en español y listos para mostrar.
-  # +issuer+ responde a los campos de SifenRb::Issuer (puede estar incompleto).
+  # Recibe los campos de SifenRb::Issuer sueltos, porque todavía pueden estar incompletos.
   module IssuerChecks
     module_function
 

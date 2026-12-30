@@ -21,6 +21,9 @@ module SifenRb
     Result = Struct.new(:outcome, :code, :message, :protocol, :processed_at, :cdc, keyword_init: true) do
       def approved? = %i[approved approved_with_observations].include?(outcome)
 
+      # Resultado definitivo: no hay que reintentar ni consultar de nuevo.
+      def final? = approved? || outcome == :rejected
+
       def to_h_for_storage = to_h.merge(processed_at: processed_at&.iso8601).compact
     end
 
@@ -31,7 +34,10 @@ module SifenRb
 
     # Consulta de RUC (siConsRUC). outcome: :found, :not_found o :unavailable (SIFEN no respondió o no
     # permite la consulta: no se sabe si el RUC existe). Con :found trae la razón social y el estado.
-    RucResult = Struct.new(:outcome, :code, :message, :ruc, :name, :status_code, :status, :electronic_invoicing, keyword_init: true)
+    RucResult = Struct.new(:outcome, :code, :message, :ruc, :name, :status_code, :status, :electronic_invoicing, keyword_init: true) do
+      # SIFEN contestó la consulta (la conexión y el certificado funcionan), aunque la haya rechazado.
+      def reached? = !code.nil?
+    end
     RUC_FOUND_CODE = "0502"
     RUC_NOT_FOUND_CODE = "0500"
 
@@ -101,17 +107,14 @@ module SifenRb
     end
 
     def parse_reception(response)
-      document = Nokogiri::XML(response.body)
-      protocol = document.at_xpath("//*[local-name()='rProtDe']")
-      return retryable(soap_fault(document) || "Respuesta de SIFEN no reconocida") unless protocol
+      _, protocol, problem = read(response, "local-name()='rProtDe'")
+      return retryable(problem) if problem
 
       state = text(protocol, "dEstRes").to_s
-      results = protocol.xpath(".//*[local-name()='gResProc']").map { |node| [ text(node, "dCodRes"), text(node, "dMsgRes") ] }
-      code, message = results.first
-      detail = results.map { |c, m| "#{c} — #{m}" }.first(5).join(" | ").then { |v| Util.presence(v) }
+      code, detail = proc_results(protocol)
 
       Result.new(outcome: reception_outcome(state, code), code: code, message: detail, protocol: text(protocol, "dProtAut"),
-                 processed_at: parse_time(text(protocol, "dFecProc")))
+                 processed_at: SifenRb.parse_time(text(protocol, "dFecProc")))
     end
 
     def zip_batch(signed_xmls)
@@ -124,9 +127,8 @@ module SifenRb
     end
 
     def parse_batch_reception(response)
-      document = Nokogiri::XML(response.body)
-      root = document.at_xpath("//*[local-name()='rResEnviLoteDe']")
-      return batch_retryable(soap_fault(document) || "Respuesta de SIFEN no reconocida") unless root
+      _, root, problem = read(response, "local-name()='rResEnviLoteDe'")
+      return batch_retryable(problem) if problem
 
       number = text(root, "dProtConsLote")
       detail = [ text(root, "dCodRes"), text(root, "dMsgRes") ].compact.join(" — ").then { |v| Util.presence(v) }
@@ -134,9 +136,8 @@ module SifenRb
     end
 
     def parse_batch_query(response)
-      document = Nokogiri::XML(response.body)
-      root = document.at_xpath("//*[local-name()='rResEnviConsLoteDe']")
-      return batch_retryable(soap_fault(document) || "Respuesta de SIFEN no reconocida") unless root
+      _, root, problem = read(response, "local-name()='rResEnviConsLoteDe'")
+      return batch_retryable(problem) if problem
 
       code = text(root, "dCodResLot")
       items = root.xpath(".//*[local-name()='gResProcLote']").map { |node| batch_item(node) }
@@ -151,26 +152,35 @@ module SifenRb
     end
 
     def batch_item(node)
-      results = node.xpath(".//*[local-name()='gResProc']").map { |n| [ text(n, "dCodRes"), text(n, "dMsgRes") ] }
-      code, = results.first
-      detail = results.map { |c, m| "#{c} — #{m}" }.first(5).join(" | ").then { |v| Util.presence(v) }
+      code, detail = proc_results(node)
       Result.new(cdc: text(node, "id"), outcome: reception_outcome(text(node, "dEstRes").to_s, code), code: code, message: detail,
                  protocol: text(node, "dProtAut"))
+    end
+
+    # [documento, nodo de la respuesta, motivo por el que no se pudo leer].
+    def read(response, condition)
+      document = Nokogiri::XML(response.body)
+      node = document.at_xpath("//*[#{condition}]")
+      [ document, node, (soap_fault(document) || "Respuesta de SIFEN no reconocida" unless node) ]
+    end
+
+    # Primer código y detalle legible de los <gResProc> de un nodo.
+    def proc_results(node)
+      results = node.xpath(".//*[local-name()='gResProc']").map { |n| [ text(n, "dCodRes"), text(n, "dMsgRes") ] }
+      detail = results.map { |c, m| "#{c} — #{m}" }.first(5).join(" | ")
+      [ results.dig(0, 0), Util.presence(detail) ]
     end
 
     def batch_retryable(message) = BatchResult.new(outcome: :retryable, message: message)
 
     def parse_event(response)
-      document = Nokogiri::XML(response.body)
-      group = document.at_xpath("//*[local-name()='gResProcEVe']")
-      return retryable(soap_fault(document) || "Respuesta de SIFEN no reconocida") unless group
+      document, group, problem = read(response, "local-name()='gResProcEVe'")
+      return retryable(problem) if problem
 
       state = text(group, "dEstRes").to_s
-      results = group.xpath(".//*[local-name()='gResProc']").map { |node| [ text(node, "dCodRes"), text(node, "dMsgRes") ] }
-      code, = results.first
-      detail = results.map { |c, m| "#{c} — #{m}" }.first(5).join(" | ").then { |v| Util.presence(v) }
+      code, detail = proc_results(group)
       Result.new(outcome: event_outcome(state, code), code: code, message: detail, protocol: text(group, "dProtAut"),
-                 processed_at: parse_time(text(document, "dFecProc")))
+                 processed_at: SifenRb.parse_time(text(document, "dFecProc")))
     end
 
     def event_outcome(state, code)
@@ -190,20 +200,18 @@ module SifenRb
     end
 
     def parse_query(response)
-      document = Nokogiri::XML(response.body)
-      root = document.at_xpath("//*[local-name()='rEnviConsDeResponse' or local-name()='rResEnviConsDe']")
-      return retryable(soap_fault(document) || "Respuesta de SIFEN no reconocida") unless root
+      _, root, problem = read(response, "local-name()='rEnviConsDeResponse' or local-name()='rResEnviConsDe'")
+      return retryable(problem) if problem
 
       code = text(root, "dCodRes")
       outcome = { "0422" => :found, "0420" => :not_found }.fetch(code, :retryable)
       Result.new(outcome: outcome, code: code, message: text(root, "dMsgRes"), protocol: text(root, "dProtAut"),
-                 processed_at: parse_time(text(root, "dFecProc")))
+                 processed_at: SifenRb.parse_time(text(root, "dFecProc")))
     end
 
     def parse_ruc(response)
-      document = Nokogiri::XML(response.body)
-      root = document.at_xpath("//*[local-name()='rResEnviConsRUC']")
-      return ruc_unavailable(soap_fault(document) || "Respuesta de SIFEN no reconocida") unless root
+      _, root, problem = read(response, "local-name()='rResEnviConsRUC'")
+      return ruc_unavailable(problem) if problem
 
       code = text(root, "dCodRes")
       message = text(root, "dMsgRes")
@@ -224,8 +232,6 @@ module SifenRb
     def text(node, name) = node.at_xpath(".//*[local-name()='#{name}']")&.text&.strip.then { |v| Util.presence(v) }
 
     def soap_fault(document) = document.at_xpath("//*[local-name()='Fault']")&.text&.then { |t| Util.squish(t) }.then { |v| Util.presence(v) }
-
-    def parse_time(value) = SifenRb.parse_time(value)
 
     def strip_declaration(xml) = xml.sub(/\A\s*<\?xml[^>]*\?>/, "").strip
 

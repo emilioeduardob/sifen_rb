@@ -32,7 +32,7 @@ module SifenRb
           identified(9, "Otro", raw[0, 20], name)
         end
       # Un innominado no se identifica: no lleva correo.
-      receiver.tap { |r| r.email = Util.presence(email) unless r.document_type == 5 }
+      receiver.tap { |r| r.email = Util.presence(email) unless r.nameless? }
     end
 
     # Comprador del exterior: país y dirección en lugar de documento de identidad (B2F).
@@ -81,7 +81,8 @@ module SifenRb
       @document_number = document_number
     end
 
-    def contributor? = !Util.presence(ruc).nil?
+    def contributor? = !Util.blank?(ruc)
+    def nameless? = document_type == 5
     def foreign? = country != Export::Countries::LOCAL
     def country_name = Export::Countries.name_of(country)
 

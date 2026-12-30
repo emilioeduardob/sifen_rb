@@ -23,8 +23,8 @@ module SifenRb
         [ "Id", cdc ],
         [ "dFeEmiDE", hex(issued_at.strftime("%Y-%m-%dT%H:%M:%S")) ],
         [ receiver_key, receiver_value ],
-        [ "dTotGralOpe", amount(total) ],
-        [ "dTotIVA", amount(vat_total) ],
+        [ "dTotGralOpe", Amount.format(total) ],
+        [ "dTotIVA", Amount.format(vat_total) ],
         [ "cItems", items_count ],
         [ "DigestValue", hex(digest_value) ],
         [ "IdCSC", csc_id ]
@@ -36,11 +36,6 @@ module SifenRb
     end
 
     def hex(text) = text.to_s.unpack1("H*")
-
-    def amount(value)
-      number = BigDecimal(value.to_s)
-      number.frac.zero? ? number.to_i.to_s : number.to_s("F")
-    end
 
     def receiver_param(receiver)
       if Util.presence(receiver[:ruc])

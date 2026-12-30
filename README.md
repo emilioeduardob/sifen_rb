@@ -50,8 +50,8 @@ result.outcome # :approved, :approved_with_observations, :rejected o :retryable
 ```
 
 Nota de crédito: el mismo `Document` con `credit_note: SifenRb::CreditNoteData.new(reason_code:,
-reason_description:, reference:)`, donde `reference` es un `ElectronicReference` (CDC) o un
-`PrintedReference`.
+reference:)`, donde `reference` es un `ElectronicReference` (CDC) o un `PrintedReference`. Los
+motivos están en `CreditNoteData::REASONS`.
 
 ## Qué tiene que hacer la aplicación
 
@@ -65,11 +65,15 @@ La gema no guarda nada ni corre procesos. Cada proyecto necesita:
 - **Enviar:** desde el segundo intento, `Transmission.lookup` antes de `Client#receive`.
   `Transmission.apply` devuelve los cambios a guardar (estado, próxima vez, motivo).
 - **Plazos:** `RetryPolicy` (72 h desde la firma, 120 h desde la emisión) para avisar antes de vencer.
-- **Lotes** (opcional): `Client#receive_batch` / `query_batch` y `Transmission.batch`.
-- **Cancelación e inutilización:** `Emitter#cancellation` / `#invalidation` y `Client#send_event`.
+- **Lotes** (opcional): `Client#receive_batch` / `query_batch`, `Transmission.batch` y
+  `Transmission.release`.
+- **Cancelación e inutilización:** `Emitter#cancellation` / `#invalidation` (con un
+  `SifenRb::Invalidation`), `Client#send_event` y `Transmission.apply_event`.
   Plazo de cancelación: 48 h para facturas y 168 h para el resto.
 - **KuDE:** `Kude::Ticket.new(Kude::Ticket::Data.new(...))`, y `Kude::EscPos` o
   `Kude::Pdf` (`require "sifen_rb/kude/pdf"`).
+
+- **Exportación:** `Export::Checks.client` y `.data` dicen qué falta antes de emitir.
 
 `IssuerChecks.missing` dice qué datos del emisor faltan y `Certificate#problems` qué rechazaría
 SIFEN del certificado.

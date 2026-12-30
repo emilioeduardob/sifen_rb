@@ -11,8 +11,7 @@ module SifenRb
 
     def squish(value) = value.to_s.gsub(/[[:space:]]+/, " ").strip
 
-    def sentence(list)
-      list.size > 1 ? "#{list[0..-2].join(', ')} y #{list.last}" : list.first.to_s
-    end
+    # Serializa sin reformatear: reindentar un XML firmado cambiaría su DigestValue.
+    def to_xml(node) = node.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
   end
 end

@@ -10,19 +10,19 @@ module SifenRb
   # que viene en el propio XML. Se usa como autocontrol después de firmar y en el transporte
   # simulado. No valida la cadena del certificado (eso lo hace SIFEN con la LCR).
   class SignatureVerifier
-    DS = { "ds" => "http://www.w3.org/2000/09/xmldsig#", "s" => XML_NAMESPACE }.freeze
+    DS = { "ds" => Signer::DSIG }.freeze
 
     def self.errors(xml) = new(xml).errors
     def self.valid?(xml) = errors(xml).empty?
 
     def initialize(xml)
       # Los eventos llevan el schemaLocation agregado después de firmar (ver Signer).
-      @xml = Signer::EVENT_SCHEMA_ATTRIBUTES.keys.reduce(xml) { |text, name| event?(text) ? text.sub(/ #{name}="[^"]*"/, "") : text }
+      @xml = xml.include?("<gGroupGesEve") ? strip_schema_attributes(xml) : xml
     end
 
     def errors
       document = Nokogiri::XML(@xml)
-      signed = document.at_xpath(Signer::DE_PATH, ns) || document.at_xpath(Signer::EVENT_PATH, ns)
+      signed = Signer.signable_node(document)
       signature = signed&.next_element
       return [ "No hay un nodo firmado (<DE> o <rEve>) seguido de <Signature>" ] unless signed && signature&.name == "Signature"
 
@@ -37,13 +37,12 @@ module SifenRb
 
     private
 
-    def event?(xml) = xml.include?("<gGroupGesEve")
-
-    def ns = { xmlns: XML_NAMESPACE }
+    def strip_schema_attributes(xml)
+      Signer::EVENT_SCHEMA_ATTRIBUTES.keys.reduce(xml) { |text, name| text.sub(/ #{name}="[^"]*"/, "") }
+    end
 
     def digest_matches?(signed, signature)
-      expected = Base64.strict_encode64(OpenSSL::Digest::SHA256.digest(signed.canonicalize(Nokogiri::XML::XML_C14N_EXCLUSIVE_1_0)))
-      expected == signature.at_xpath("ds:SignedInfo/ds:Reference/ds:DigestValue", DS)&.text.to_s.strip
+      Signer.digest(signed) == signature.at_xpath("ds:SignedInfo/ds:Reference/ds:DigestValue", DS)&.text.to_s.strip
     end
 
     def signature_valid?(signature)

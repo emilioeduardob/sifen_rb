@@ -35,8 +35,11 @@ module SifenRb
 
       attr_reader :entries
 
+      # Solo se imprime un documento ya firmado.
+      def self.available?(cdc:, qr_url:, xml:) = [ cdc, qr_url, xml ].none? { |value| Util.blank?(value) }
+
       def initialize(data, width: WIDTH)
-        if [ data.xml, data.qr_url, data.cdc ].any? { |value| Util.blank?(value) }
+        unless self.class.available?(cdc: data.cdc, qr_url: data.qr_url, xml: data.xml)
           raise Error, "El documento electrónico no está firmado: no hay KuDE para imprimir"
         end
 
@@ -100,8 +103,8 @@ module SifenRb
         text("Cliente: #{receiver.name}")
         return foreign_client(receiver) if receiver.foreign?
 
-        identification = Util.presence(receiver.ruc) ? "#{receiver.ruc}-#{receiver.check_digit}" : receiver.document_number
-        text("RUC/CI: #{identification}") unless receiver.document_type == 5
+        identification = receiver.contributor? ? "#{receiver.ruc}-#{receiver.check_digit}" : receiver.document_number
+        text("RUC/CI: #{identification}") unless receiver.nameless?
       end
 
       # El documento del comprador extranjero no viaja en el XML (B2F), pero se imprime si se cargó.
@@ -125,7 +128,7 @@ module SifenRb
         raw(columns("Código", "Precio", "Subtotal", "IVA"))
         rule
         lines.lines.each do |line|
-          raw("#{line.description[0, @width - 8].ljust(@width - 8)}#{format_quantity(line.quantity).rjust(8)}")
+          raw("#{line.description[0, @width - 8].ljust(@width - 8)}#{Amount.format(line.quantity).rjust(8)}")
           raw(columns(line.code, money(line.unit_price), money(line.net), rate_label(line.vat_rate)))
           raw("  Dto. #{money(line.discount)}") if line.discount.positive?
         end
@@ -158,18 +161,18 @@ module SifenRb
 
       def footer
         center("Consulte la validez de este documento electrónico con el CDC impreso abajo en:")
-        center(Endpoints.qr_url(@data.environment).delete_suffix("qr?"))
+        center(Endpoints.verification_url(@data.environment))
         @entries << Entry.new(kind: :qr, text: @data.qr_url, align: :center)
         center("CDC:", bold: true)
         grouped_cdc.each { |row| center(row) }
         blank
         center(LEGEND)
-        center(NAMELESS_LEGEND) if !@data.credit_note && @data.receiver.document_type == 5
+        center(NAMELESS_LEGEND) if !@data.credit_note && @data.receiver.nameless?
       end
 
       # CDC en grupos de 4 dígitos, como pide el KuDE, repartido en filas que caben en el ticket.
       def grouped_cdc
-        @data.cdc.scan(/.{1,4}/).each_slice((@width + 1) / 5).map { |groups| groups.join(" ") }
+        Cdc.groups(@data.cdc).each_slice((@width + 1) / 5).map { |groups| groups.join(" ") }
       end
 
       def lines = @data.lines
@@ -191,8 +194,6 @@ module SifenRb
       end
 
       def rate_label(rate) = rate.zero? ? "Exenta" : "#{rate}%"
-
-      def format_quantity(quantity) = quantity.frac.zero? ? quantity.to_i.to_s : quantity.to_s("F")
 
       def money(value) = value.round(0).to_i.to_s.reverse.scan(/\d{1,3}/).join(".").reverse
 

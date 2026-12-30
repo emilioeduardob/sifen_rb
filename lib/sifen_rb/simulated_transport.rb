@@ -7,8 +7,7 @@ require "cgi"
 require "stringio"
 
 module SifenRb
-  # SIFEN simulado, para desarrollo y pruebas sin certificado ni conexión (SIFEN_TRANSPORT=simulated,
-  # nunca en producción). Implementa la misma interfaz que Transport (`post`) y responde con los
+  # SIFEN simulado, para desarrollo y pruebas sin certificado ni conexión (nunca en producción). Implementa la misma interfaz que Transport (`post`) y responde con los
   # mensajes reales de recepción y consulta.
   #
   # Por defecto actúa como un SIFEN básico: extrae el DE del sobre SOAP y lo valida contra los XSD
@@ -86,8 +85,8 @@ module SifenRb
       when :timeout then raise Transport::Error, "No se pudo conectar con SIFEN: timeout (simulado)"
       when :http_503 then Response.new(503, "Service Unavailable")
       when :http then Response.new(args.first, "error")
-      when :batch_processing then batch_status_response("0361", "Lote en procesamiento")
-      when :batch_unknown then batch_status_response("0360", "Número de lote inexistente")
+      when :batch_processing then batch_status_response(Client::BATCH_PROCESSING_CODE, "Lote en procesamiento")
+      when :batch_unknown then batch_status_response(Client::BATCH_UNKNOWN_CODE, "Número de lote inexistente")
       when :busy then rejected(body, "0161", "Servidor de procesamiento momentáneamente sin respuesta")
       when :reject then rejected(body, args[0], args[1])
       when :approved_with_observation then approve(body, "Aprobado con observación", "0260", "Autorización del DE satisfactoria (con observaciones)")
@@ -144,14 +143,14 @@ module SifenRb
       contributor = @contributors[ruc]
       inner =
         if contributor
-          "<ns2:dCodRes>0502</ns2:dCodRes><ns2:dMsgRes>RUC encontrado</ns2:dMsgRes><ns2:xContRUC><ns2:dRUCCons>#{ruc}</ns2:dRUCCons>" \
+          "<ns2:dCodRes>#{Client::RUC_FOUND_CODE}</ns2:dCodRes><ns2:dMsgRes>RUC encontrado</ns2:dMsgRes><ns2:xContRUC><ns2:dRUCCons>#{ruc}</ns2:dRUCCons>" \
             "<ns2:dRazCons>#{CGI.escapeHTML(contributor[:name])}</ns2:dRazCons><ns2:dCodEstCons>ACT</ns2:dCodEstCons>" \
             "<ns2:dDesEstCons>#{contributor[:status]}</ns2:dDesEstCons>" \
             "<ns2:dRUCFactElec>#{contributor[:electronic_invoicing] ? 'S' : 'N'}</ns2:dRUCFactElec></ns2:xContRUC>"
         else
-          "<ns2:dCodRes>0500</ns2:dCodRes><ns2:dMsgRes>RUC inexistente</ns2:dMsgRes>"
+          "<ns2:dCodRes>#{Client::RUC_NOT_FOUND_CODE}</ns2:dCodRes><ns2:dMsgRes>RUC inexistente</ns2:dMsgRes>"
         end
-      Response.new(200, "<env:Envelope xmlns:env=\"http://www.w3.org/2003/05/soap-envelope\"><env:Body><ns2:rResEnviConsRUC xmlns:ns2=\"#{NS}\">#{inner}</ns2:rResEnviConsRUC></env:Body></env:Envelope>")
+      Response.new(200, "<env:Envelope xmlns:env=\"#{Client::SOAP}\"><env:Body><ns2:rResEnviConsRUC xmlns:ns2=\"#{NS}\">#{inner}</ns2:rResEnviConsRUC></env:Body></env:Envelope>")
     end
 
     # [código, mensaje] del primer defecto del evento, o nil si es válido.
@@ -167,7 +166,7 @@ module SifenRb
 
     def event_response(id, state, code, message, protocol: nil)
       Response.new(200, <<~XML)
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Header/><env:Body>
+        <env:Envelope xmlns:env="#{Client::SOAP}"><env:Header/><env:Body>
         <ns2:rRetEnviEventoDe xmlns:ns2="#{NS}"><ns2:dFecProc>#{timestamp}</ns2:dFecProc>
         <ns2:gResProcEVe><ns2:dEstRes>#{state}</ns2:dEstRes>#{"<ns2:dProtAut>#{protocol}</ns2:dProtAut>" if protocol}
         <ns2:id>#{id}</ns2:id><ns2:gResProc><ns2:dCodRes>#{code}</ns2:dCodRes><ns2:dMsgRes>#{CGI.escapeHTML(message)}</ns2:dMsgRes></ns2:gResProc>
@@ -176,7 +175,7 @@ module SifenRb
     end
 
     def extract_event(body)
-      Nokogiri::XML(body).at_xpath("//*[local-name()='dEvReg']/*[local-name()='gGroupGesEve']")&.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
+      Nokogiri::XML(body).at_xpath("//*[local-name()='dEvReg']/*[local-name()='gGroupGesEve']")&.then { |node| Util.to_xml(node) }
     end
 
     def event_id_of(body) = Nokogiri::XML(body).at_xpath("//*[local-name()='rEve']/@Id")&.value.to_i
@@ -185,15 +184,13 @@ module SifenRb
       cdc = cdc_of(body)
       return reception_response(cdc, "Rechazado", "1002", "CDC duplicado (simulado)") if @received.key?(cdc)
 
-      problems = problems_with(body)
+      problems = problems_for_rde(extract_rde(body))
       return reception_response(cdc, "Rechazado", problems.first[0], problems.first[1]) if problems.any?
 
       approve(body, "Aprobado", "0260", "Autorización del DE satisfactoria")
     end
 
     # Valida el DE como un documento independiente (SIFEN procesa el contenido de <xDE>).
-    def problems_with(body) = problems_for_rde(extract_rde(body))
-
     def problems_for_rde(rde)
       return [ [ "0160", "XML malformado" ] ] if rde.nil?
 
@@ -219,12 +216,12 @@ module SifenRb
 
     def default_batch_reception(body)
       request = Nokogiri::XML(body).at_xpath("//*[local-name()='rEnvioLote']")
-      schema = request && SchemaValidator.errors(request.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML), schema_path: BATCH_RECEPTION_SCHEMA)
+      schema = request && SchemaValidator.errors(Util.to_xml(request), schema_path: BATCH_RECEPTION_SCHEMA)
       return batch_reception_response(nil, "0301", "Lote no encolado: #{schema&.first || 'XML malformado'}") if request.nil? || schema.any?
 
       documents = unzip_batch(request.at_xpath("./*[local-name()='xDE']")&.text)
       return batch_reception_response(nil, "0301", "Lote no encolado: el zip no contiene un <rLoteDE>") if documents.nil?
-      return batch_reception_response(nil, "0301", "Lote no encolado: un lote lleva de 1 a 50 documentos") unless (1..50).cover?(documents.size)
+      return batch_reception_response(nil, "0301", "Lote no encolado: un lote lleva de 1 a #{Client::BATCH_MAX} documentos") unless (1..Client::BATCH_MAX).cover?(documents.size)
 
       @batch_number += 1
       @batches[@batch_number] = documents.map { |rde| process_batch_document(rde) }
@@ -238,7 +235,7 @@ module SifenRb
       root = Nokogiri::XML(xml.to_s).root
       return nil unless root&.name == "rLoteDE"
 
-      root.xpath("./*[local-name()='rDE']").map { |node| node.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML) }
+      root.xpath("./*[local-name()='rDE']").map { |node| Util.to_xml(node) }
     rescue ArgumentError, Zip::Error
       nil
     end
@@ -256,7 +253,7 @@ module SifenRb
 
     def batch_reception_response(number, code, message)
       Response.new(200, <<~XML)
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Header/><env:Body>
+        <env:Envelope xmlns:env="#{Client::SOAP}"><env:Header/><env:Body>
         <ns2:rResEnviLoteDe xmlns:ns2="#{NS}"><ns2:dFecProc>#{timestamp}</ns2:dFecProc>
         <ns2:dCodRes>#{code}</ns2:dCodRes><ns2:dMsgRes>#{CGI.escapeHTML(message)}</ns2:dMsgRes>#{"<ns2:dProtConsLote>#{number}</ns2:dProtConsLote>" if number}
         </ns2:rResEnviLoteDe></env:Body></env:Envelope>
@@ -266,9 +263,9 @@ module SifenRb
     def batch_query_response(body)
       number = Nokogiri::XML(body).at_xpath("//*[local-name()='dProtConsLote']")&.text.to_i
       items = @batches[number]
-      return batch_status_response("0360", "Número de lote inexistente") unless items
+      return batch_status_response(Client::BATCH_UNKNOWN_CODE, "Número de lote inexistente") unless items
 
-      batch_status_response("0362", "Procesamiento de lote concluido", items)
+      batch_status_response(Client::BATCH_PROCESSED_CODE, "Procesamiento de lote concluido", items)
     end
 
     def batch_status_response(code, message, items = [])
@@ -278,7 +275,7 @@ module SifenRb
           "<ns2:gResProc><ns2:dCodRes>#{item[:code]}</ns2:dCodRes><ns2:dMsgRes>#{CGI.escapeHTML(item[:message])}</ns2:dMsgRes></ns2:gResProc></ns2:gResProcLote>"
       end
       Response.new(200, <<~XML)
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Header/><env:Body>
+        <env:Envelope xmlns:env="#{Client::SOAP}"><env:Header/><env:Body>
         <ns2:rResEnviConsLoteDe xmlns:ns2="#{NS}"><ns2:dFecProc>#{timestamp}</ns2:dFecProc>
         <ns2:dCodResLot>#{code}</ns2:dCodResLot><ns2:dMsgResLot>#{CGI.escapeHTML(message)}</ns2:dMsgResLot>#{groups.join}
         </ns2:rResEnviConsLoteDe></env:Body></env:Envelope>
@@ -287,7 +284,7 @@ module SifenRb
 
     def reception_response(cdc, state, code, message, protocol: nil)
       xml = <<~XML
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Header/><env:Body>
+        <env:Envelope xmlns:env="#{Client::SOAP}"><env:Header/><env:Body>
         <ns2:rRetEnviDe xmlns:ns2="#{NS}"><ns2:rProtDe>
         <ns2:Id>#{cdc}</ns2:Id><ns2:dFecProc>#{timestamp}</ns2:dFecProc>
         <ns2:dEstRes>#{state}</ns2:dEstRes>#{"<ns2:dProtAut>#{protocol}</ns2:dProtAut>" if protocol}
@@ -306,7 +303,7 @@ module SifenRb
         [ "0420", "CDC inexistente", "" ]
       end
       Response.new(200, <<~XML)
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Header/><env:Body>
+        <env:Envelope xmlns:env="#{Client::SOAP}"><env:Header/><env:Body>
         <ns2:rEnviConsDeResponse xmlns:ns2="#{NS}"><ns2:dFecProc>#{timestamp}</ns2:dFecProc>
         <ns2:dCodRes>#{code}</ns2:dCodRes><ns2:dMsgRes>#{message}</ns2:dMsgRes>#{content}</ns2:rEnviConsDeResponse></env:Body></env:Envelope>
       XML
@@ -315,7 +312,7 @@ module SifenRb
     def extract_rde(body)
       node = Nokogiri::XML(body).at_xpath("//*[local-name()='xDE']/*[local-name()='rDE']")
       # Sin formato: reindentar cambiaría el contenido del DE y con él el DigestValue.
-      node&.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
+      node && Util.to_xml(node)
     end
 
     def cdc_of(body)

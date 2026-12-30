@@ -39,8 +39,7 @@ module SifenRb
       event(CancellationXml.build(event_id: event_id, cdc: cdc, reason: reason, signed_at: signed_at))
     end
 
-    # Evento de inutilización de un rango de números. +invalidation+ responde a `event_id`,
-    # `timbrado_number`, `number_from`, `number_to`, `document_type` (iTiDE), `reason` y `series`.
+    # Evento de inutilización de un rango de números. +invalidation+: SifenRb::Invalidation.
     def invalidation(invalidation, establishment:, expedition_point:, signed_at: Time.now)
       event(InvalidationXml.build(invalidation: invalidation, establishment: establishment,
                                   expedition_point: expedition_point, signed_at: signed_at))

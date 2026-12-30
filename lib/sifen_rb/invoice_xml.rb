@@ -39,7 +39,7 @@ module SifenRb
             associated_documents(xml)
           end
         end
-      }.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
+      }.then { |builder| Util.to_xml(builder) }
     end
 
     private
@@ -75,7 +75,7 @@ module SifenRb
         xml.dNumTim @document.timbrado.number
         xml.dEst @document.establishment
         xml.dPunExp @document.expedition_point
-        xml.dNumDoc @document.number.to_s.rjust(7, "0")
+        xml.dNumDoc Cdc.document_number(@document.number)
         xml.dFeIniT @document.timbrado.valid_from.iso8601
       end
     end

@@ -20,10 +20,9 @@ module SifenRb
       http.ssl_version = :TLSv1_2
       http.open_timeout = OPEN_TIMEOUT
       http.read_timeout = READ_TIMEOUT
-      context = credentials.ssl_context
-      http.cert = context.cert
-      http.key = context.key
-      http.extra_chain_cert = context.extra_chain_cert if context.extra_chain_cert
+      http.cert = credentials.certificate
+      http.key = credentials.private_key
+      http.extra_chain_cert = credentials.ca_certificates if credentials.ca_certificates.any?
 
       request = Net::HTTP::Post.new(uri.request_uri, "Content-Type" => "application/soap+xml; charset=utf-8")
       request.body = body

@@ -41,7 +41,24 @@ module SifenRb
   ElectronicReference = Data.define(:cdc)
   PrintedReference = Data.define(:timbrado_number, :establishment, :expedition_point, :number, :date)
 
-  CreditNoteData = Data.define(:reason_code, :reason_description, :reference)
+  # +reason_description+ sale del catálogo (REASONS) según +reason_code+ si no se indica.
+  CreditNoteData = Data.define(:reason_code, :reason_description, :reference) do
+    def initialize(reason_code:, reference:, reason_description: self.class::REASONS.fetch(reason_code))
+      super(reason_code: reason_code, reason_description: reason_description, reference: reference)
+    end
+  end
+
+  # iMotEmi → dDesMotEmi (DE_Types_v150.xsd, tdDesMotEmi). El XSD no empareja códigos y textos:
+  # se asumió el orden de la enumeración; confirmar contra el manual técnico v150.
+  CreditNoteData::REASONS = {
+    1 => "Devolución y Ajuste de precios", 2 => "Devolución", 3 => "Descuento", 4 => "Bonificación",
+    5 => "Crédito incobrable", 6 => "Recupero de costo", 7 => "Recupero de gasto", 8 => "Ajuste de precio"
+  }.freeze
+
+  # Rango de números a inutilizar. +document_type+ es el iTiDE; +event_id+ no debe repetirse.
+  Invalidation = Data.define(:event_id, :timbrado_number, :number_from, :number_to, :document_type, :reason, :series) do
+    def initialize(series: nil, **attributes) = super
+  end
 
   # Comprobante a emitir. Es una factura (iTiDE 1) salvo que tenga +credit_note+ (iTiDE 5).
   #

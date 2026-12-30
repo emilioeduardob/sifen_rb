@@ -33,8 +33,14 @@ module SifenRb
       cdc.to_s.match?(PATTERN) && Modulo11.digit(cdc[0, LENGTH - 1]).to_s == cdc[-1]
     end
 
+    # Grupos de 4 dígitos, como se imprime el CDC.
+    def groups(cdc) = cdc.to_s.scan(/.{1,4}/)
+
     # "0144 4444 0170 0100 1001 4528 2201 7012 5158 7326 0988"
-    def formatted(cdc) = cdc.to_s.scan(/.{1,4}/).join(" ")
+    def formatted(cdc) = groups(cdc).join(" ")
+
+    # Número de documento con los 7 dígitos con los que va en el XML y se imprime.
+    def document_number(number) = number.to_s.rjust(7, "0")
 
     # 9 dígitos aleatorios, no secuenciales (000000001–999999999) y distintos del número
     # de documento (manual §10.3).

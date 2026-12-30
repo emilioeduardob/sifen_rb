@@ -67,8 +67,8 @@ RSpec.describe SifenRb::Emitter do
   it "arma los eventos de cancelación e inutilización firmados" do
     cdc = emitter.issue(sifen_document).cdc
     cancellation = emitter.cancellation(event_id: 7, cdc: cdc, reason: "Error de carga")
-    range = Struct.new(:event_id, :timbrado_number, :number_from, :number_to, :document_type, :reason, :series)
-                  .new(5_000_000_001, "80012345", 90, 92, 1, "Impresión fallida", nil)
+    range = SifenRb::Invalidation.new(event_id: 5_000_000_001, timbrado_number: "80012345", number_from: 90, number_to: 92,
+                                      document_type: 1, reason: "Impresión fallida")
     invalidation = emitter.invalidation(range, establishment: "001", expedition_point: "001")
 
     [ cancellation, invalidation ].each do |event|

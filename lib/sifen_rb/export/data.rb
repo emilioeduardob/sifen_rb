@@ -3,7 +3,7 @@
 module SifenRb
   module Export
     # Datos de exportación de una factura (NT 007, campo dInfoFisc), en el orden que pide la nota.
-    # Se guardan en invoices.export_data con estas claves.
+    # La aplicación los guarda con estas claves.
     module Data
       FIELDS = {
         "negotiation_terms" => "Condición de Negociación",

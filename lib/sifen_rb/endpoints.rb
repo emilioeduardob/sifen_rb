@@ -33,5 +33,8 @@ module SifenRb
     end
 
     def qr_url(environment) = QR_URLS.fetch(environment.to_s)
+
+    # Página donde se consulta un documento por su CDC.
+    def verification_url(environment) = qr_url(environment).delete_suffix("qr?")
   end
 end

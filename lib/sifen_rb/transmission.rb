@@ -39,6 +39,21 @@ module SifenRb
       end
     end
 
+    # Resultado de un evento (cancelación o inutilización). Sin una respuesta definitiva no cambia
+    # el estado: se puede reenviar.
+    def apply_event(result, now:)
+      case result.outcome
+      when :approved then { state: "approved", protocol: result.protocol, approved_at: now, last_error: nil }
+      when :rejected then { state: "rejected", last_error: result.message || result.code }
+      else { last_error: result.message }
+      end
+    end
+
+    # Documento de un lote que hay que volver a enviar: queda "signed" (o "failed" si ya no hay plazo).
+    def release(message, **timing)
+      { state: "signed" }.merge(retry_later(message, **timing))
+    end
+
     def retry_later(message, attempts:, signed_at:, emitted_at:, now:, delay: RetryPolicy.delay(attempts))
       next_attempt_at = now + delay
       unless RetryPolicy.expired?(next_attempt_at, signed_at: signed_at, emitted_at: emitted_at)

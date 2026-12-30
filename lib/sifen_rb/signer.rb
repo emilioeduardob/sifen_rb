@@ -39,6 +39,17 @@ module SifenRb
 
     Signed = Struct.new(:xml, :digest_value, keyword_init: true)
 
+    # DigestValue de un nodo firmado (exc-c14n + SHA-256). Lo usan la firma y su verificación.
+    def self.digest(node)
+      Base64.strict_encode64(OpenSSL::Digest::SHA256.digest(node.canonicalize(Nokogiri::XML::XML_C14N_EXCLUSIVE_1_0)))
+    end
+
+    # El <DE> o el <rEve> que se firma, o nil.
+    def self.signable_node(document)
+      ns = { xmlns: XML_NAMESPACE }
+      document.at_xpath(DE_PATH, ns) || document.at_xpath(EVENT_PATH, ns)
+    end
+
     def self.for(credentials)
       new(private_key: credentials.private_key, certificate: credentials.certificate)
     end
@@ -50,20 +61,20 @@ module SifenRb
 
     def sign(xml)
       document = parse(xml)
-      node = signable_node(document)
+      node = self.class.signable_node(document) || raise(Error, "El XML no tiene <rDE><DE> ni <gGroupGesEve><rGesEve><rEve>")
       reference = node["Id"]
       validate_reference!(node, reference)
       raise Error, "El documento ya está firmado" if document.at_xpath("//ds:Signature", ds: DSIG)
 
       signature = node.add_next_sibling(signature_skeleton(reference)).first
-      digest_value = Base64.strict_encode64(OpenSSL::Digest::SHA256.digest(node.canonicalize(Nokogiri::XML::XML_C14N_EXCLUSIVE_1_0)))
+      digest_value = self.class.digest(node)
       signature.at_xpath("ds:SignedInfo/ds:Reference/ds:DigestValue", ds: DSIG).content = digest_value
 
       signed_info = signature.at_xpath("ds:SignedInfo", ds: DSIG)
       raw_signature = @private_key.sign(OpenSSL::Digest.new("SHA256"), signed_info.canonicalize(Nokogiri::XML::XML_C14N_1_0))
       signature.at_xpath("ds:SignatureValue", ds: DSIG).content = Base64.strict_encode64(raw_signature)
 
-      xml = document.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::AS_XML)
+      xml = Util.to_xml(document)
       xml = declare_event_schema(xml) if node.name == "rEve"
       Signed.new(xml: xml, digest_value: digest_value)
     end
@@ -73,12 +84,6 @@ module SifenRb
     def declare_event_schema(xml)
       attributes = EVENT_SCHEMA_ATTRIBUTES.map { |name, value| "#{name}=\"#{value}\"" }.join(" ")
       xml.sub("<gGroupGesEve ", "<gGroupGesEve #{attributes} ")
-    end
-
-    def signable_node(document)
-      ns = { xmlns: XML_NAMESPACE }
-      document.at_xpath(DE_PATH, ns) || document.at_xpath(EVENT_PATH, ns) ||
-        raise(Error, "El XML no tiene <rDE><DE> ni <gGroupGesEve><rGesEve><rEve>")
     end
 
     def validate_reference!(node, reference)

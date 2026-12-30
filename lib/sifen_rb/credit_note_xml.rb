@@ -53,7 +53,7 @@ module SifenRb
       xml.dNTimDI timbrado
       xml.dEstDocAso reference.establishment
       xml.dPExpDocAso reference.expedition_point
-      xml.dNumDocAso reference.number.to_s.rjust(7, "0")
+      xml.dNumDocAso Cdc.document_number(reference.number)
       xml.iTipoDocAso PRINTED_INVOICE
       xml.dDTipoDocAso "Factura"
       xml.dFecEmiDI reference.date.iso8601
