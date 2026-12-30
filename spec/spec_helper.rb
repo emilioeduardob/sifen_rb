@@ -4,7 +4,6 @@ require "bigdecimal"
 require "base64"
 require "openssl"
 require "sifen_rb"
-require "sifen_rb/kude/pdf"
 
 Dir[File.join(__dir__, "support", "*.rb")].sort.each { |file| require file }
 

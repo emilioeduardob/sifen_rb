@@ -23,8 +23,6 @@ Gem::Specification.new do |spec|
   spec.add_dependency "rubyzip", ">= 2.3"
   spec.add_dependency "tzinfo", ">= 2.0"
 
-  spec.add_development_dependency "prawn", "~> 2.4"
   spec.add_development_dependency "rake"
-  spec.add_development_dependency "rqrcode", ">= 2.0"
   spec.add_development_dependency "rspec", "~> 3.12"
 end

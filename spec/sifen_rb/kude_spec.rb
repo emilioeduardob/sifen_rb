@@ -17,9 +17,8 @@ RSpec.describe SifenRb::Kude::Ticket do
                                       "SON GUARANÍES: CIENTO DIEZ MIL")
   end
 
-  it "se convierte a ESC/POS y a PDF" do
+  it "se convierte a ESC/POS" do
     expect(SifenRb::Kude::EscPos.render(ticket)).to start_with("\e@".b)
-    expect(SifenRb::Kude::Pdf.render(ticket)).to start_with("%PDF")
   end
 
   it "no imprime un documento sin firmar" do

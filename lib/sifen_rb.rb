@@ -45,4 +45,3 @@ require_relative "sifen_rb/transmission"
 require_relative "sifen_rb/simulated_transport"
 require_relative "sifen_rb/kude/ticket"
 require_relative "sifen_rb/kude/esc_pos"
-# El PDF necesita prawn y rqrcode: se carga aparte con require "sifen_rb/kude/pdf".
