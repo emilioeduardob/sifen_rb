@@ -107,6 +107,28 @@ RSpec.describe SifenRb::Document::Factura do
       node.element_children.to_h { |child| [child.name, child.text] }
     end
 
+    let(:location) do
+      { address: "Palma 100", departamento: 1, departamento_descripcion: "CAPITAL",
+        ciudad: "1", ciudad_descripcion: "ASUNCION (DISTRITO)" }
+    end
+
+    it "informs the address with its department and city, for any buyer" do
+      [{ ruc_or_ci: "1234567" }, { ruc_or_ci: "1234567-8", tipo_operacion: 1 }].each do |buyer|
+        fields = receptor_of(buyer.merge(location))
+
+        expect(fields.keys).to include("dDirRec", "dNumCasRec", "cDepRec", "dDesDepRec", "cCiuRec", "dDesCiuRec")
+        expect(fields.keys.index("dNumCasRec")).to be < fields.keys.index("cDepRec")
+      end
+    end
+
+    it "leaves the address out without department and city, and empty fields too" do
+      [{ address: "Palma 100" }, location.merge(address: "")].each do |contact|
+        fields = receptor_of({ ruc_or_ci: "1234567-8", email: "" }.merge(contact))
+
+        expect(fields.keys).not_to include("dDirRec", "cDepRec", "cCiuRec", "dEmailRec")
+      end
+    end
+
     it "informs the cédula" do
       expect(receptor_of({ ruc_or_ci: "1.234.567" })).to include(
         "iNatRec" => "2", "iTipIDRec" => "1", "dDTipIDRec" => "Cédula paraguaya",

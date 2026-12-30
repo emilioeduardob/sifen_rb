@@ -123,9 +123,7 @@ module SifenRb
           xml.dRucRec body
           xml.dDVRec dvr
           xml.dNomRec r.fetch(:razon_social)
-          xml.dDirRec r[:address] if r[:address]
-          xml.dNumCasRec(r[:numero_casa] || "0")
-          xml.dEmailRec r[:email] if r[:email]
+          build_receptor_contact(xml, r, Integer(r.fetch(:tipo_operacion, 1)))
         else
           operation_type = Integer(r.fetch(:tipo_operacion, 2))
           # B2F (4) buyers carry no identity document.
@@ -144,10 +142,38 @@ module SifenRb
             xml.dNumIDRec identity[:number]
           end
           xml.dNomRec identity ? identity[:name] : r.fetch(:razon_social)
-          xml.dNumCasRec "0"
-          xml.dEmailRec r[:email] if r[:email]
+          build_receptor_contact(xml, r, operation_type)
         end
       end
+    end
+
+    # With an address the manual also asks for the department and the city (D213 to
+    # D224), except for B2F. The address is optional, so without them it is left out.
+    def build_receptor_contact(xml, r, operation_type)
+      foreign = operation_type == 4
+      address = r[:address].to_s.strip
+      located = !address.empty? && (foreign || (r[:departamento] && r[:ciudad]))
+
+      if !located && (foreign || @document.tipo_documento == 7)
+        raise(XmlBuildError, "receptor address#{', departamento and ciudad' unless foreign} are required")
+      end
+
+      xml.dDirRec address if located
+      xml.dNumCasRec(r[:numero_casa] || "0")
+      build_receptor_location(xml, r) if located && !foreign
+      xml.dEmailRec r[:email] unless r[:email].to_s.empty?
+    end
+
+    # Codes and names come from the manual's tables, so there are no defaults.
+    def build_receptor_location(xml, r)
+      xml.cDepRec Integer(r[:departamento].to_s, 10)
+      xml.dDesDepRec r.fetch(:departamento_descripcion)
+      if r[:distrito]
+        xml.cDisRec Integer(r[:distrito].to_s, 10)
+        xml.dDesDisRec r.fetch(:distrito_descripcion)
+      end
+      xml.cCiuRec Integer(r[:ciudad].to_s, 10)
+      xml.dDesCiuRec r.fetch(:ciudad_descripcion)
     end
 
     def country_name(code)
